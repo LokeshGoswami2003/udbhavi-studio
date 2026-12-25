@@ -1,0 +1,24 @@
+[Unit]
+Description=Udbhavi Studio
+After=network-online.target
+
+[Service]
+User=studio
+Group=studio
+WorkingDirectory=/opt/studio/current
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/lib/studio
+EnvironmentFile=/etc/studio.env
+ExecStart=/usr/bin/node server/index.ts
+Restart=on-failure
+RestartSec=3
+StateDirectory=studio
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/studio
+
+[Install]
+WantedBy=multi-user.target
