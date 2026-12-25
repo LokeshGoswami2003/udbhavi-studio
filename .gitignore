@@ -9,7 +9,11 @@ dist/
 *.pdf
 *.docx
 *.tex
+*.pfx
 *.pem
+.aws/
+*.db-shm
+*.db-wal
 *.key
 coverage/
 test-results/

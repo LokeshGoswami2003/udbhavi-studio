@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { getDocument } from './io.ts'
-import type { Resume } from '../shared/resume.ts'
+import { loadPdf } from './io.ts'
+import type { Resume, Layout } from '../shared/resume.ts'
 import {
   Minus,
   Plus,
@@ -18,9 +18,10 @@ type Props = {
   expand: () => void
   template: () => void
   spacing: () => void
-  ready: (pdf: Blob | null, pages: number) => void
+  inspect: () => void
+  ready: (pdf: Blob | null, pages: number, layout?: Layout) => void
 }
-export function Preview({ resume, expanded, expand, template, spacing, ready }: Props) {
+export function Preview({ resume, expanded, expand, template, spacing, ready, inspect }: Props) {
   const area = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [zoom, setZoom] = useState<number>()
@@ -52,8 +53,7 @@ export function Preview({ resume, expanded, expand, template, spacing, ready }: 
       })
       if (!response.ok) throw new Error('Check your résumé length and try again.')
       const blob = await response.blob()
-      const task = getDocument({ data: await blob.arrayBuffer() })
-      const pdf = await task.promise
+      const { task, pdf } = await loadPdf(await blob.arrayBuffer())
       try {
         if (pdf.numPages > 12)
           throw new Error('This draft exceeds the 12-page preview limit. Shorten it to export.')
@@ -73,7 +73,11 @@ export function Preview({ resume, expanded, expand, template, spacing, ready }: 
         if (!signal.aborted) {
           setPages(list)
           setBusy(false)
-          ready(blob, list.length)
+          ready(
+            blob,
+            list.length,
+            JSON.parse(decodeURIComponent(response.headers.get('X-Studio-Layout')!)),
+          )
           setNum((n) => Math.min(n, list.length))
         }
       } finally {
@@ -175,7 +179,12 @@ export function Preview({ resume, expanded, expand, template, spacing, ready }: 
         </div>
       </div>
       <div className="status">
-        <span>
+        <button
+          className="layout-link"
+          disabled={busy || !!error}
+          title="Layout review"
+          onClick={inspect}
+        >
           <FileCheck2 />
           {error
             ? 'Preview unavailable'
@@ -183,8 +192,9 @@ export function Preview({ resume, expanded, expand, template, spacing, ready }: 
               ? 'Rendering…'
               : pages.length === 1
                 ? 'Fits on one page'
-                : pages.length + ' pages'}
-        </span>
+                : pages.length + ' pages'}{' '}
+          <ChevronDown />
+        </button>
         <span>
           A4
           <span className="dot" />

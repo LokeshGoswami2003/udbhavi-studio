@@ -1,9 +1,20 @@
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
-import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { unzipSync, strFromU8 } from 'fflate'
 import { blank, schema, type Resume } from '../shared/resume.ts'
-GlobalWorkerOptions.workerSrc = worker
-export { getDocument }
+// Keep the PDF renderer off the initial onboarding path.
+export async function loadPdf(data: ArrayBuffer) {
+  const [{ getDocument, GlobalWorkerOptions }, { default: worker }] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ])
+  GlobalWorkerOptions.workerSrc = worker
+  const task = getDocument({ data })
+  try {
+    return { task, pdf: await task.promise }
+  } catch (error) {
+    await task.destroy()
+    throw error
+  }
+}
 
 export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
   const result = await fetch('/api' + path, {
@@ -26,7 +37,7 @@ export async function extract(file: File) {
   if (/\.json$/i.test(file.name)) {
     const parsed = schema.safeParse(JSON.parse(await file.text()))
     if (!parsed.success) throw new Error('Choose a JSON résumé exported by Udbhavi Studio.')
-    return { resume: parsed.data, source: '' }
+    return { resume: parsed.data, source: '', links: [] as string[] }
   }
   let source = ''
   const links = new Set<string>()
@@ -54,8 +65,7 @@ export async function extract(file: File) {
         if (el.getAttribute('Type')?.endsWith('/hyperlink') && /^https?:\/\//i.test(url)) links.add(url)
       }
   } else if (/\.pdf$/i.test(file.name)) {
-    const task = getDocument({ data: await file.arrayBuffer() })
-    const pdf = await task.promise
+    const { task, pdf } = await loadPdf(await file.arrayBuffer())
     try {
       if (pdf.numPages > 10) throw new Error('Choose a résumé with at most 10 pages.')
       for (let n = 1; n <= pdf.numPages; n++) {
@@ -108,8 +118,11 @@ export async function extract(file: File) {
   const extra = [...links].filter(
     (link) => !source.includes(link.replace(/^https?:\/\//, '').replace(/\/$/, '')),
   )
-  if (extra.length) source += '\n\nLinked addresses\n' + extra.join('\n')
-  return { resume, source: source.trim() }
+  return {
+    resume,
+    source: source.trim(),
+    links: extra.filter((link) => link.length <= 1200).slice(0, 30),
+  }
 }
 export function mapText(source: string): Resume {
   const r = blank()
@@ -137,6 +150,23 @@ export function mapText(source: string): Resume {
         education: 'education',
         skills: 'skills',
         technologies: 'skills',
+        'achievements & certifications': 'credentials',
+        'awards & certifications': 'credentials',
+        'achievements and certifications': 'credentials',
+        certifications: 'credentials',
+        awards: 'credentials',
+        achievements: 'credentials',
+        'licenses & certifications': 'credentials',
+        internship: 'experience',
+        certificates: 'credentials',
+        'project experience': 'projects',
+        'academic projects': 'projects',
+        'personal projects': 'projects',
+        'key projects': 'projects',
+        'work history': 'experience',
+        internships: 'experience',
+        'employment history': 'experience',
+        'core competencies': 'skills',
       } as Record<string, string>
     )[h]
     if (typeof heading === 'string') {
@@ -152,6 +182,7 @@ export function mapText(source: string): Resume {
     .join(' | ')
     .replace(/\s+•\s+/g, ' | ')
   r.summary = [...header.filter((s) => !r.contact.includes(s)), ...(groups.summary ?? [])].join(' ')
+  if (groups.credentials) r.credentials = groups.credentials.join('\n')
   r.skills = groups.skills?.join(' ') ?? ''
   for (const section of ['experience', 'projects', 'education'] as const) {
     const rows = groups[section] ?? []
@@ -160,18 +191,29 @@ export function mapText(source: string): Resume {
         /(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* )?(?:19|20)\d{2}\s*[-–—]\s*(?:(?:\w{3,9} )?(?:19|20)\d{2}|present|current)$/i,
       )
       const last = r[section].at(-1)
-      if (!last || (dates && dates.index! > 0)) {
+      const projectStart =
+        section === 'projects' &&
+        row.length < 145 &&
+        !/^[-•●·]/.test(row) &&
+        (/\s\|\s/.test(row) ||
+          /\(\s*(?:live|link|demo|code|github|source|website|repo|preview)[^)]{0,16}\s*\)/i.test(row) ||
+          /[-–—] .{0,24}project$/i.test(row))
+      const degree = section === 'education' && /(?:19|20)\d{2}\)?$/.test(row) && !dates
+      if (!last || (dates && dates.index! > 0) || projectStart || degree) {
         r[section].push({
-          title: row.replace(dates?.[0] ?? '', '').trim(),
+          title: row
+            .replace(dates?.[0] ?? '', '')
+            .replace(/^[•●·]\s*/, '')
+            .trim(),
           dates: dates?.[0] ?? '',
           subtitle: '',
           details: '',
         })
       } else if (dates && !last.dates) last.dates = row
-      else if (!last.subtitle && !last.details && !/^[-•·]/.test(row) && row.length < 65)
+      else if (!last.subtitle && !last.details && !/^[-•●·]/.test(row) && row.length < 65)
         last.subtitle = row
       else
-        last.details = (last.details + (last.details ? '\n' : '') + row.replace(/^[-•·]\s*/, '')).trim()
+        last.details = (last.details + (last.details ? '\n' : '') + row.replace(/^[-•●·]\s*/, '')).trim()
     }
   }
   return r

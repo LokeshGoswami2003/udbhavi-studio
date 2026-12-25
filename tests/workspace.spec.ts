@@ -30,6 +30,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
     if (msg.type() === 'error') console.log(msg.text())
   })
   await page.goto(url)
+  await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 })
   await page.screenshot({ path: info.outputPath('studio.png') })
@@ -84,6 +85,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
 test('phone preview, template switch, manual save and reload', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(url)
+  await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await expect(button('Apply change')).toBeVisible()
   await page.screenshot({ path: info.outputPath('phone.png') })
@@ -92,6 +94,7 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
   await page.screenshot({ path: info.outputPath('phone-preview.png') })
   await button('Editorial').click()
   await page.getByRole('button', { name: /Modern/ }).click()
+  await button('Use template').click()
   await expect(button('Modern')).toBeVisible()
   await button('Editor').click()
   await button('Edit').click()
@@ -105,6 +108,7 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
 
 test('signup keeps the guest project and DOCX can be reviewed before saving', async ({ page }) => {
   await page.goto(url)
+  await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await button('Account').click()
   await button('Create account').click()
@@ -129,17 +133,84 @@ test('signup keeps the guest project and DOCX can be reviewed before saving', as
       .join('') +
     '</w:body></w:document>'
   const file = Buffer.from(zipSync({ 'word/document.xml': strToU8(xml) }))
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: 'Master.docx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      buffer: file,
-    })
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'Master.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: file,
+  })
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('textbox', { name: 'Skills' })).toHaveValue('Node, SQL')
   await dialog.getByRole('button', { name: 'Create project' }).click()
   await expect(button('Master')).toBeVisible()
   await button('Edit').click()
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Aria Example')
+})
+
+test('onboarding, role-specific recommendations, guided missing answers and layout review', async ({
+  page,
+}, info) => {
+  await page.goto(url)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(button('Explore sample')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({ path: info.outputPath('welcome.png') })
+  await page.getByRole('button', { name: /Start from scratch/ }).click()
+  await page.getByLabel('Your name').fill('Taylor Example')
+  await page.getByLabel('Target role').fill('Graphic designer')
+  await expect(page.locator('.suggested b')).toHaveText('Studio')
+  await button('Change').click()
+  await expect(page.locator('.tile')).toHaveCount(12)
+  await page
+    .locator('.tile img')
+    .evaluateAll((images) => Promise.all(images.map((i) => (i as HTMLImageElement).decode())))
+  await page.screenshot({ path: info.outputPath('templates.png') })
+  await button('Creative').click()
+  await page.getByLabel('Search templates').fill('graphic')
+  await expect(page.locator('.tile')).toHaveCount(1)
+  await page.locator('.tile').first().click()
+  await button('Continue').click()
+  await expect(page.getByLabel('Your name')).toHaveValue('Taylor Example')
+  await button('Create résumé').click()
+  await expect(button('Studio')).toBeVisible()
+  await page.getByLabel('Contact details').fill('taylor@example.com')
+  await button('Save & continue').click()
+  await expect(page.getByText('Where did you study?')).toBeVisible()
+  await button('Skip for now').click()
+  await page.getByRole('textbox', { name: 'Project', exact: true }).fill('Brand identity')
+  await page.getByLabel('What you did').fill('Created a print identity for a community library.')
+  await button('Save & continue').click()
+  await expect(page.getByText('Which skills do you use?')).toBeVisible()
+  await button('Close').click()
+  await page.getByTitle('Layout review').click()
+  await expect(page.locator('progress')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Message', { exact: true }).fill('Use teal headings')
+  await page.getByTitle('Send message').click()
+  await expect(page.locator('.rewrite')).toContainText('Teal')
+  await expect(page.locator('.impact')).toContainText('1 page')
+  await button('Apply change').click()
+  await expect(page.getByText('Applied', { exact: true })).toBeVisible()
+  await page.reload()
+  await button('Edit').click()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Taylor Example')
+  await expect(page.locator('summary').first()).toHaveText('Brand identity')
+})
+test('import groups undated project links, internship and certificates', async ({ page }) => {
+  await page.goto(url)
+  const input =
+    'Taylor Example\nDeveloper\ntaylor@example.com\nProject Experience\nStudent portal | GitHub\n- Built an accessible search interface.\nTown map | Demo\n- Designed a neighborhood map.\nInternship\nDeveloper Jan 2024 - May 2024\nExample organization\nCertificates\nDesign course'
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'Example.txt', mimeType: 'text/plain', buffer: Buffer.from(input) })
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('details')).toHaveCount(3)
+  await expect(dialog.getByRole('textbox', { name: 'Awards & certifications' })).toHaveValue(
+    'Design course',
+  )
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+  await expect(
+    page
+      .getByText('Where did you study?')
+      .or(page.getByText('What else should we include for Developer?')),
+  ).toBeVisible()
 })

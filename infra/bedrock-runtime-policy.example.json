@@ -1,0 +1,25 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeIndiaKimiProfile",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-south-1:ACCOUNT_ID:inference-profile/in.moonshotai.kimi-k3.1"
+    },
+    {
+      "Sid": "InvokeKimiOnlyViaIndiaProfile",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": [
+        "arn:aws:bedrock:ap-south-1::foundation-model/moonshotai.kimi-k3.1",
+        "arn:aws:bedrock:ap-south-2::foundation-model/moonshotai.kimi-k3.1"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "bedrock:InferenceProfileArn": "arn:aws:bedrock:ap-south-1:ACCOUNT_ID:inference-profile/in.moonshotai.kimi-k3.1"
+        }
+      }
+    }
+  ]
+}

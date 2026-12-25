@@ -5,8 +5,8 @@ import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { blank, labels, schema, readField, applyChange, type Project } from '../shared/resume.ts'
 import { Problem, openStore, lifetime, digest } from './store.ts'
-import { bedrockEdit, localEdit } from './assistant.ts'
-import { renderPDF } from './pdf.ts'
+import { suggest } from './orchestrator.ts'
+import { compose } from './pdf.ts'
 
 const title = z.string().trim().min(1).max(72)
 const credentials = z.object({
@@ -141,7 +141,8 @@ export function buildApp(dir: string, dev = false) {
     res.json({ ok: true })
   })
   api.post('/preview', limiter(90), async (req, res) => {
-    const pdf = await renderPDF(schema.parse(req.body))
+    const { pdf, layout } = await compose(schema.parse(req.body))
+    res.set('X-Studio-Layout', encodeURIComponent(JSON.stringify(layout)))
     res.type('application/pdf').send(pdf)
   })
   api.post('/projects', (req, res) => {
@@ -211,9 +212,11 @@ export function buildApp(dir: string, dev = false) {
         if (action.accept) {
           p.resume = applyChange(p.resume, msg.change)
           reason =
-            msg.change.field === 'details'
-              ? 'Revised experience'
-              : 'Updated ' + labels[msg.change.field].toLowerCase()
+            msg.change.field === 'projectDetails'
+              ? 'Revised project'
+              : msg.change.field === 'details'
+                ? 'Revised experience'
+                : 'Updated ' + labels[msg.change.field].toLowerCase()
         }
         break
       }
@@ -221,26 +224,31 @@ export function buildApp(dir: string, dev = false) {
         let t = thread(p, action.thread)
         if (t.messages.length >= 100) throw new Problem(409, 'Start a new chat to continue.')
         let reply
-        if (action.ai) {
-          if (!bedrock || !store.account(owner))
-            throw new Problem(403, 'AI requires an account and server configuration.')
-          store.reserve(owner)
-          try {
-            reply = await bedrockEdit(p.resume, action.text, t.messages, action.pages)
-          } catch {
-            throw new Problem(
-              502,
-              'Bedrock did not return a usable suggestion. Your draft is unchanged. Try the local editor.',
-            )
-          }
-          p = store.get(owner, p.id, base)
-          t = thread(p, action.thread)
-        } else reply = localEdit(p.resume, action.text, action.pages)
-        if (reply.change) {
-          applyChange(p.resume, reply.change)
-          if (readField(p.resume, reply.change) === reply.change.value)
-            reply = { text: 'Your résumé already matches that change.' }
+        const previousLength = t.messages.length
+        try {
+          reply = await suggest(
+            p.resume,
+            action.text,
+            t.messages,
+            action.ai
+              ? () => {
+                  if (!bedrock || !store.account(owner))
+                    throw new Problem(403, 'AI requires an account and server configuration.')
+                  store.reserve(owner)
+                }
+              : undefined,
+          )
+        } catch (error) {
+          if (error instanceof Problem) throw error
+          throw new Problem(
+            422,
+            'Unable to produce a valid suggestion. The draft is unchanged. Try a more specific request or use Edit.',
+          )
         }
+        p = store.get(owner, p.id, base)
+        t = thread(p, action.thread)
+        if (t.messages.length !== previousLength)
+          throw new Problem(409, 'This conversation changed. Reload before continuing.')
         if (!t.messages.length) t.title = action.text.slice(0, 44)
         t.messages.push(
           { from: 'you', text: action.text },

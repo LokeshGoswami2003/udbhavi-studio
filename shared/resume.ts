@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { templates, accents, faces, blocks, designs } from './templates.ts'
 const line = z
   .string()
   .max(240)
@@ -8,8 +9,13 @@ export const entry = z.object({
   subtitle: line,
   dates: line,
   details: z.string().max(4000),
+  link: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(1200)]).optional(),
 })
-export const templates = ['Editorial', 'Modern', 'Classic'] as const
+
+export { templates } from './templates.ts'
+export const accentSchema = z.enum(
+  Object.keys(accents) as [keyof typeof accents, ...(keyof typeof accents)[]],
+)
 export const schema = z
   .object({
     name: line,
@@ -20,6 +26,11 @@ export const schema = z
     projects: z.array(entry).max(15),
     education: z.array(entry).max(15),
     skills: z.string().max(1800),
+    earlyCareer: z.boolean().optional(),
+    credentials: z.string().max(1800).optional(),
+    accent: accentSchema.optional(),
+    typeface: z.enum(faces).optional(),
+    lead: z.enum(blocks).optional(),
     template: z.enum(templates),
     compact: z.boolean(),
   })
@@ -37,6 +48,10 @@ export const labels = {
   projects: 'Projects',
   education: 'Education',
   skills: 'Skills',
+  credentials: 'Awards & certifications',
+  accent: 'Accent color',
+  typeface: 'Typeface',
+  lead: 'First section',
   template: 'Template',
   compact: 'Spacing',
 }
@@ -107,11 +122,26 @@ export const sample: Resume = {
     'Design systems, product strategy, user research, prototyping, interaction design, accessibility, Figma, FigJam, HTML & CSS',
 }
 export type Change = {
-  field: 'summary' | 'role' | 'skills' | 'compact' | 'template' | 'details'
+  field:
+    | 'summary'
+    | 'role'
+    | 'skills'
+    | 'compact'
+    | 'template'
+    | 'details'
+    | 'accent'
+    | 'typeface'
+    | 'lead'
+    | 'projectDetails'
   value: string
   index?: number
 }
-export type Reply = { text: string; change?: Change }
+export type Layout = { pages: number; fill: number[]; splits: number; warnings: string[] }
+export type Reply = {
+  text: string
+  change?: Change
+  impact?: { from: number; to: number; note?: string }
+}
 export type Message = Reply & {
   from: 'you' | 'studio'
   status?: 'applied' | 'discarded' | 'outdated'
@@ -127,6 +157,10 @@ export type Session = {
 }
 export type Version = { version: number; reason: string; created: number }
 export function readField(r: Resume, c: Change) {
+  if (c.field === 'accent') return r.accent ?? designs[r.template].accent
+  if (c.field === 'typeface') return r.typeface ?? designs[r.template].font
+  if (c.field === 'lead') return r.lead ?? designs[r.template].order[0]
+  if (c.field === 'projectDetails') return r.projects[c.index ?? 0]?.details ?? ''
   if (c.field === 'details') return r.experience[c.index ?? 0]?.details ?? ''
   if (c.field === 'compact') return r.compact ? 'Compact' : 'Regular'
   return r[c.field]
@@ -135,7 +169,17 @@ export function applyChange(r: Resume, c: Change): Resume {
   const next = structuredClone(r)
   if (c.field === 'details') next.experience[c.index ?? 0].details = c.value
   else if (c.field === 'compact') next.compact = c.value === 'Compact'
-  else if (c.field === 'template') return schema.parse({ ...next, template: c.value })
+  else if (c.field === 'projectDetails') next.projects[c.index ?? 0].details = c.value
+  else if (c.field === 'template')
+    return schema.parse({
+      ...next,
+      template: c.value,
+      accent: undefined,
+      typeface: undefined,
+      lead: undefined,
+    })
+  else if (c.field === 'accent' || c.field === 'typeface' || c.field === 'lead')
+    return schema.parse({ ...next, [c.field]: c.value })
   else next[c.field] = c.value
   return schema.parse(next)
 }

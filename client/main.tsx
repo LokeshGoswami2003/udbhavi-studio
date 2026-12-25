@@ -25,22 +25,28 @@ import {
   ArrowLeft,
 } from 'lucide-react'
 import { api, download, extract } from './io.ts'
+import { Welcome, Gallery, StartForm, Guide } from './Start.tsx'
+import { questions } from '../shared/guide.ts'
+import { recommend, type Template } from '../shared/templates.ts'
 import { Preview } from './Preview.tsx'
 import { Chat, Dialog, Mark, ResumeFields } from './components.tsx'
 import {
   blank,
   schema,
-  templates,
+  type Layout,
   type Resume,
   type Session,
   type Project,
   type Version,
 } from '../shared/resume.ts'
 import './style.css'
+import './start.css'
 
 const titles = {
   projects: 'Projects',
-  create: 'New project',
+  create: 'Start a résumé',
+  browse: 'Browse templates',
+  layout: 'Layout review',
   rename: 'Rename project',
   import: 'Import résumé',
   remove: 'Delete project?',
@@ -65,17 +71,27 @@ function App() {
   const [draft, setDraft] = useState<Resume>()
   const [pdf, setPDF] = useState<Blob | null>(null)
   const [pages, setPages] = useState(0)
+  const [welcome, setWelcome] = useState(false)
+  const [guiding, setGuiding] = useState(false)
+  const [chosen, pick] = useState<Template>()
+  const [report, setReport] = useState<Layout>()
+  function enter() {
+    setWelcome(false)
+    localStorage.setItem('studio:started', '1')
+  }
   const [ai, setAI] = useState(false)
   const [history, setHistory] = useState<Version[]>([])
   const [title, setTitle] = useState('')
   const [imported, setImported] = useState<Resume>()
+  const [links, setLinks] = useState<string[]>([])
   const [source, setSource] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const initial = useRef(false)
   const working = useRef(false)
-  const ready = useCallback((blob: Blob | null, count: number) => {
+  const ready = useCallback((blob: Blob | null, count: number, layout?: Layout) => {
+    setReport(layout)
     setPDF(blob)
     setPages(count)
   }, [])
@@ -91,11 +107,13 @@ function App() {
       setError('Save or cancel your edits first.')
       return
     }
+    if (m === 'create' || m === 'browse') pick(undefined)
     setError('')
     setTitle(m === 'rename' ? (project?.title ?? '') : '')
     setModal(m)
   }
   function choose(p: Project) {
+    setGuiding(false)
     setProject(p)
     setThread(p.threads[0].id)
     setDraft(undefined)
@@ -127,6 +145,13 @@ function App() {
     const p = await api<Project>('/projects/' + id)
     setAI(false)
     setSession(s)
+    const first =
+      !s.account &&
+      !localStorage.getItem('studio:started') &&
+      s.projects.length === 1 &&
+      p.title === 'Product Designer' &&
+      p.version === 1
+    setWelcome(first)
     choose(p)
   }
   useEffect(() => {
@@ -158,17 +183,20 @@ function App() {
       setProject(updated)
       setDraft(undefined)
       if ('type' in data && data.type === 'thread') {
+        setGuiding(false)
         setThread(updated.threads[0].id)
         setView('chat')
       }
       if ('type' in data && data.type === 'rename') setSession(await api<Session>('/session'))
       close()
     })
-  const create = (name: string, resume?: Resume) =>
+  const create = (name: string, resume?: Resume, guide = false) =>
     run(async () => {
       const p = await api<Project>('/projects', { title: name, resume })
       setSession(await api<Session>('/session'))
       choose(p)
+      enter()
+      setGuiding(guide && questions(p.resume).length > 0)
       if (!resume) setView('edit')
     })
   function importDraft(f: File) {
@@ -176,6 +204,9 @@ function App() {
       const result = await extract(f)
       open('import')
       setSource(result.source)
+      setLinks(result.links)
+      if (result.source)
+        result.resume.template = recommend(result.resume.role, !result.resume.experience.length)
       setImported(result.resume)
       setTitle(f.name.replace(/\.[^.]+$/, '').slice(0, 72))
     })
@@ -183,7 +214,9 @@ function App() {
   const upload = () => file.current?.click()
   function save() {
     if (!schema.safeParse(draft).success) {
-      setError('Check the field lengths. Titles and dates can have up to 240 characters.')
+      setError(
+        'Check field lengths and links. Titles and dates allow 240 characters. Links need https:// or http://.',
+      )
       return
     }
     void action({ type: 'save', resume: draft })
@@ -290,134 +323,237 @@ function App() {
           e.target.value = ''
         }}
       />
-      <header>
-        <div className="brand">
-          <Mark size={32} />
-          <span>Udbhavi</span>
-        </div>
-        <i className="divider" />
-        <button className="project" onClick={() => open('projects')} title="Projects">
-          <FolderClosed />
-          <span>{project.title}</span>
-          <ChevronDown size={15} />
-        </button>
-        <span className="grow" />
-        <span className="saved">
-          {!dirty && <CloudCheck />}
-          {dirty ? 'Unsaved edits' : busy ? 'Working…' : account ? 'Saved' : 'Guest draft'}
-        </span>
-        <button
-          title="Version history"
-          className="icon"
-          onClick={() => {
-            if (dirty) return open('history')
-            void run(async () => {
-              setHistory(await api<Version[]>(path + '/history'))
-              open('history')
-            })
-          }}
-        >
-          <History />
-        </button>
-        <button
-          title="Export PDF"
-          disabled={!pdf}
-          className="primary export"
-          onClick={() => pdf && download(pdf, (r.name || project.title) + ' - Resume.pdf')}
-        >
-          <Download />
-          <span>Export PDF</span>
-        </button>
-        <button className="avatar" title="Account" onClick={() => open('account')}>
-          {account ? account.name.slice(0, 1).toUpperCase() : <UserRound />}
-        </button>
-      </header>
-      {!modal && errorBox}
-      <div className="workspace">
-        <aside>
-          <nav>
-            <button
-              className={view === 'chat' ? 'active' : ''}
-              onClick={() => (dirty ? setError('Save or cancel your edits first.') : setView('chat'))}
-            >
-              <MessageCircle />
-              Chat
-            </button>
-            <button className={view === 'edit' ? 'active' : ''} onClick={() => setView('edit')}>
-              <PenLine />
-              Edit
-            </button>
-            <button className="mobile" onClick={() => setView('preview')}>
-              <PanelRight />
-              Preview
+      {welcome ? (
+        <Welcome
+          upload={upload}
+          scratch={() => open('create')}
+          sample={enter}
+          login={() => open('login')}
+          browse={() => open('browse')}
+        />
+      ) : (
+        <>
+          <header>
+            <div className="brand">
+              <Mark size={32} />
+              <span>Udbhavi</span>
+            </div>
+            <i className="divider" />
+            <button className="project" onClick={() => open('projects')} title="Projects">
+              <FolderClosed />
+              <span>{project.title}</span>
+              <ChevronDown size={15} />
             </button>
             <span className="grow" />
-            {view === 'chat' && (
-              <>
-                <button className="icon" title="All chats" onClick={() => open('threads')}>
-                  <MessagesSquare />
+            <span className="saved">
+              {!dirty && <CloudCheck />}
+              {dirty ? 'Unsaved edits' : busy ? 'Working…' : account ? 'Saved' : 'Guest draft'}
+            </span>
+            <button
+              title="Version history"
+              className="icon"
+              onClick={() => {
+                if (dirty) return open('history')
+                void run(async () => {
+                  setHistory(await api<Version[]>(path + '/history'))
+                  open('history')
+                })
+              }}
+            >
+              <History />
+            </button>
+            <button
+              title="Export PDF"
+              disabled={!pdf}
+              className="primary export"
+              onClick={() => pdf && download(pdf, (r.name || project.title) + ' - Resume.pdf')}
+            >
+              <Download />
+              <span>Export PDF</span>
+            </button>
+            <button className="avatar" title="Account" onClick={() => open('account')}>
+              {account ? account.name.slice(0, 1).toUpperCase() : <UserRound />}
+            </button>
+          </header>
+          <div className="workspace">
+            <aside>
+              <nav>
+                <button
+                  className={view === 'chat' ? 'active' : ''}
+                  onClick={() =>
+                    dirty ? setError('Save or cancel your edits first.') : setView('chat')
+                  }
+                >
+                  <MessageCircle />
+                  Chat
                 </button>
                 <button
-                  className="icon"
-                  title="New chat"
                   disabled={busy}
-                  onClick={() => action({ type: 'thread' })}
+                  className={view === 'edit' ? 'active' : ''}
+                  onClick={() => setView('edit')}
                 >
-                  <SquarePen />
+                  <PenLine />
+                  Edit
                 </button>
-              </>
-            )}
-          </nav>
-          {view === 'edit' ? (
-            <>
-              <div className="edit-scroll">
-                <ResumeFields value={r} onChange={setDraft} />
-              </div>
-              <div className="edit-footer">
-                <button
-                  className="quiet"
-                  onClick={() => {
-                    setDraft(undefined)
-                    setView('chat')
-                    setError('')
-                  }}
-                >
-                  Cancel
+                <button className="mobile" onClick={() => setView('preview')}>
+                  <PanelRight />
+                  Preview
                 </button>
-                <button className="primary" disabled={!dirty || busy} onClick={save}>
-                  Save changes
-                </button>
-              </div>
-            </>
-          ) : (
-            <Chat
-              key={thread.id}
-              thread={thread}
-              pages={pages}
-              ready={!!pdf}
-              ai={ai}
+                <span className="grow" />
+                {view === 'chat' && (
+                  <>
+                    <button className="icon" title="All chats" onClick={() => open('threads')}>
+                      <MessagesSquare />
+                    </button>
+                    <button
+                      className="icon"
+                      title="New chat"
+                      disabled={busy}
+                      onClick={() => action({ type: 'thread' })}
+                    >
+                      <SquarePen />
+                    </button>
+                  </>
+                )}
+              </nav>
+              {view === 'chat' && guiding ? (
+                <Guide
+                  r={r}
+                  busy={busy}
+                  save={(next) => action({ type: 'save', resume: next })}
+                  finish={() => setGuiding(false)}
+                />
+              ) : view === 'edit' ? (
+                <>
+                  <div className="edit-scroll">
+                    <ResumeFields value={r} onChange={setDraft} />
+                  </div>
+                  <div className="edit-footer">
+                    <button
+                      className="quiet"
+                      onClick={() => {
+                        setDraft(undefined)
+                        setView('chat')
+                        setError('')
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button className="primary" disabled={!dirty || busy} onClick={save}>
+                      Save changes
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <Chat
+                  key={thread.id}
+                  thread={thread}
+                  hints={questions(r)}
+                  guide={() => setGuiding(true)}
+                  warnings={report?.warnings ?? []}
+                  pages={pages}
+                  ready={!!pdf}
+                  ai={ai}
+                  busy={busy}
+                  provider={() => open('model')}
+                  upload={upload}
+                  action={action}
+                />
+              )}
+            </aside>
+            <button className="mobile back" onClick={() => setView(dirty ? 'edit' : 'chat')}>
+              <ArrowLeft />
+              Editor
+            </button>
+            <Preview
+              resume={r}
+              expanded={expanded}
+              expand={() => expand(!expanded)}
+              template={() => open('templates')}
+              spacing={() => open('spacing')}
+              inspect={() => open('layout')}
+              ready={ready}
+            />
+          </div>
+        </>
+      )}
+      {!modal && errorBox}
+      {modal && (
+        <Dialog
+          title={titles[modal]}
+          wide={['import', 'templates', 'browse'].includes(modal)}
+          close={close}
+        >
+          {(modal === 'create' || modal === 'browse') && (
+            <div hidden={modal === 'browse'}>
+              <StartForm
+                initial={chosen}
+                create={(name, r) => create(name, r, true)}
+                busy={busy}
+                browse={() => setModal('browse')}
+              />
+            </div>
+          )}
+          {modal === 'browse' && (
+            <Gallery
+              source={blank()}
               busy={busy}
-              provider={() => open('model')}
-              upload={upload}
-              action={action}
+              start
+              apply={(next) => {
+                pick(next.template)
+                setModal('create')
+              }}
             />
           )}
-        </aside>
-        <button className="mobile back" onClick={() => setView(dirty ? 'edit' : 'chat')}>
-          <ArrowLeft />
-          Editor
-        </button>
-        <Preview
-          resume={r}
-          expanded={expanded}
-          expand={() => expand(!expanded)}
-          template={() => open('templates')}
-          spacing={() => open('spacing')}
-          ready={ready}
-        />
-      </div>
-      {modal && (
-        <Dialog title={titles[modal]} wide={modal === 'import'} close={close}>
+          {modal === 'layout' && report && (
+            <>
+              <p>
+                {report.pages === 1
+                  ? 'Your résumé fits on one page.'
+                  : 'Your résumé spans ' +
+                    report.pages +
+                    ' pages. Two pages can be appropriate for substantial experience.'}
+              </p>
+              {report.fill.map((fill, i) => (
+                <div key={i} className="meter">
+                  <span>Page {i + 1}</span>
+                  <progress value={fill} max={100} />
+                  <b>{fill}%</b>
+                </div>
+              ))}
+              <small>Percentage of the available page height used, including spacing.</small>
+              {report.warnings.map((w) => (
+                <p className="finding" key={w}>
+                  {w}
+                </p>
+              ))}
+              {!report.warnings.length && (
+                <p>No spacing or content warnings detected. Review the PDF before sending.</p>
+              )}
+              {!dirty && report.pages > 1 && !r.compact && (
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    if (
+                      await action({
+                        type: 'chat',
+                        thread: thread.id,
+                        text: 'Fit my résumé on one page',
+                        pages,
+                        ai: false,
+                      })
+                    ) {
+                      setGuiding(false)
+                      expand(false)
+                      setView('chat')
+                    }
+                  }}
+                >
+                  Test compact spacing
+                </button>
+              )}
+            </>
+          )}
           {modal === 'projects' && projectMenu}
           {modal === 'remove' && (
             <>
@@ -435,17 +571,16 @@ function App() {
               </button>
             </>
           )}
-          {(modal === 'create' || modal === 'rename') && (
+          {modal === 'rename' && (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                if (modal === 'create') void create(title)
-                else void action({ type: 'rename', title })
+                void action({ type: 'rename', title })
               }}
             >
               {nameInput}
               <button className="primary" disabled={busy || !title.trim()}>
-                {modal === 'create' ? 'Create blank résumé' : 'Save name'}
+                Save name
               </button>
             </form>
           )}
@@ -460,18 +595,78 @@ function App() {
                 {source && (
                   <div>
                     <h3>Extracted text</h3>
+                    {links.length > 0 && (
+                      <details className="link-list">
+                        <summary>Review {links.length} linked addresses</summary>
+                        <small>
+                          Only links you place in the résumé will be saved. A project can have one
+                          reference link.
+                        </small>
+                        {links.map((url) => (
+                          <label key={url}>
+                            {url}
+                            <select
+                              aria-label={'Place ' + url}
+                              value={
+                                imported.contact
+                                  .split('|')
+                                  .map((s) => s.trim())
+                                  .includes(url)
+                                  ? 'contact'
+                                  : String(imported.projects.findIndex((e) => e.link === url))
+                              }
+                              onChange={(e) => {
+                                const to = e.target.value
+                                const contact = imported.contact
+                                  .split('|')
+                                  .map((s) => s.trim())
+                                  .filter((s) => s && s !== url)
+                                if (to === 'contact') contact.push(url)
+                                setImported({
+                                  ...imported,
+                                  contact: contact.join(' | '),
+                                  projects: imported.projects.map((row, i) =>
+                                    String(i) === to
+                                      ? { ...row, link: url }
+                                      : row.link === url
+                                        ? { ...row, link: '' }
+                                        : row,
+                                  ),
+                                })
+                              }}
+                            >
+                              <option value="-1">Leave out</option>
+                              <option
+                                value="contact"
+                                disabled={
+                                  imported.contact.length + url.length + 3 > 500 &&
+                                  !imported.contact.includes(url)
+                                }
+                              >
+                                Contact line
+                              </option>
+                              {imported.projects.map((e, i) => (
+                                <option value={i} key={i} disabled={Boolean(e.link && e.link !== url)}>
+                                  {e.title || 'Project ' + (i + 1)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                      </details>
+                    )}
                     <pre>{source}</pre>
                   </div>
                 )}
                 <ResumeFields value={imported} onChange={setImported} />
               </div>
               {!schema.safeParse(imported).success && (
-                <p>Some fields are too long. Split long entries or shorten them before saving.</p>
+                <p>Check field lengths and make sure reference links begin with https:// or http://.</p>
               )}
               <button
                 disabled={busy || !title.trim() || !schema.safeParse(imported).success}
                 className="primary"
-                onClick={() => create(title, imported)}
+                onClick={() => create(title, imported, true)}
               >
                 Create project
               </button>
@@ -489,6 +684,7 @@ function App() {
                   className="item"
                   key={t.id}
                   onClick={() => {
+                    setGuiding(false)
                     setThread(t.id)
                     close()
                   }}
@@ -526,31 +722,13 @@ function App() {
               ))}
             </>
           )}
-          {modal === 'templates' &&
-            templates.map((t, i) => (
-              <button
-                key={t}
-                className={'item template-choice t' + i}
-                onClick={() =>
-                  t === r.template ? close() : action({ type: 'save', resume: { ...r, template: t } })
-                }
-              >
-                <span>Aa</span>
-                <b>
-                  {t}
-                  <small>
-                    {
-                      [
-                        'Serif name and evergreen accents',
-                        'Sans serif and a blue accent',
-                        'Centered header and serif type',
-                      ][i]
-                    }
-                  </small>
-                </b>
-                {t === r.template && <Check />}
-              </button>
-            ))}
+          {modal === 'templates' && (
+            <Gallery
+              source={r}
+              busy={busy}
+              apply={(next) => (next === r ? close() : action({ type: 'save', resume: next }))}
+            />
+          )}
           {modal === 'spacing' &&
             [false, true].map((c) => (
               <button
@@ -593,14 +771,19 @@ function App() {
                       ? 'Disabled on this server.'
                       : !account
                         ? 'Sign in to enable AI.'
-                        : 'Each request bills the server’s AWS account. Sends résumé sections, your prompt and six recent messages to Amazon Bedrock. Review every claim.'}
+                        : 'AI requests bill the server’s AWS account and send résumé sections, your prompt and up to six recent messages to Amazon Bedrock. Review every claim.'}
                   </small>
                 </b>
                 {ai && <Check />}
               </button>
+              {session.bedrock && !account && (
+                <button className="primary" onClick={() => open('account')}>
+                  Sign in or create an account
+                </button>
+              )}
               <p>
-                Local edits include “Set skills to …”, “Shorten my summary”, “Use Modern” and “Check
-                layout”.
+                Try “Use Campus”, “Make headings teal”, “Put skills first”, “Use serif type” or “Check
+                layout”. These commands run locally even when Kimi is selected.
               </p>
             </>
           )}

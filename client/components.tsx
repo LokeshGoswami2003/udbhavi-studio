@@ -77,9 +77,9 @@ export function Dialog({
 }
 
 export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: (r: Resume) => void }) {
-  function field(key: 'name' | 'role' | 'contact' | 'summary' | 'skills') {
+  function field(key: 'name' | 'role' | 'contact' | 'summary' | 'skills' | 'credentials') {
     const props = {
-      value: r[key],
+      value: r[key] ?? '',
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
         onChange({ ...r, [key]: e.target.value }),
     }
@@ -145,6 +145,18 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
                     </label>
                   )
                 })}
+                <label>
+                  Reference link
+                  <input
+                    type="url"
+                    placeholder="https://…"
+                    maxLength={1200}
+                    value={entry.link ?? ''}
+                    onChange={(e) =>
+                      change(r[key].map((row, j) => (i === j ? { ...row, link: e.target.value } : row)))
+                    }
+                  />
+                </label>
                 <button
                   type="button"
                   className="danger"
@@ -168,6 +180,7 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
         )
       })}
       {field('skills')}
+      {field('credentials')}
     </div>
   )
 }
@@ -183,7 +196,12 @@ function Suggestion({
 }) {
   const [before, toggle] = useState(false)
   if (!m.change) return null
-  const name = m.change.field === 'details' ? 'Experience' : labels[m.change.field]
+  const name =
+    m.change.field === 'projectDetails'
+      ? 'Project'
+      : m.change.field === 'details'
+        ? 'Experience'
+        : labels[m.change.field]
   return (
     <article className={'suggestion ' + (m.status || '')}>
       <div className="suggest-head">
@@ -197,6 +215,15 @@ function Suggestion({
       </div>
       {before && <div className="old">{m.before || 'Previously empty'}</div>}
       <div className="rewrite">{m.change.value}</div>
+      {m.impact && (
+        <div className="impact">
+          PDF ·{' '}
+          {m.impact.from === m.impact.to
+            ? 'Stays at ' + m.impact.to + ' page' + (m.impact.to === 1 ? '' : 's')
+            : m.impact.from + ' → ' + m.impact.to + ' pages'}
+          {m.impact.note && <small>{m.impact.note}</small>}
+        </div>
+      )}
       <footer>
         {m.status ? (
           <span className="decision">
@@ -231,9 +258,24 @@ type ChatProps = {
   provider: () => void
   upload: () => void
   action: (body: object) => Promise<boolean>
+  guide: () => void
+  hints: import('../shared/guide.ts').Question[]
+  warnings: string[]
   pages: number
 }
-export function Chat({ thread, busy, ready, ai, provider, upload, action, pages }: ChatProps) {
+export function Chat({
+  thread,
+  busy,
+  ready,
+  ai,
+  provider,
+  upload,
+  action,
+  pages,
+  guide,
+  hints,
+  warnings,
+}: ChatProps) {
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState('')
   const log = useRef<HTMLDivElement>(null)
@@ -255,8 +297,19 @@ export function Chat({ thread, busy, ready, ai, provider, upload, action, pages 
         {!thread.messages.length && (
           <div className="empty">
             <Mark size={38} />
-            <h2>What would you like to change?</h2>
-            <p>Try “Set title to Product Designer” or attach a résumé to start a new project.</p>
+            <h2>{hints[0]?.title ?? 'What would you like to change?'}</h2>
+            {hints.length > 0 ? (
+              <>
+                <p>{hints[0].why}</p>
+                <button className="primary" onClick={guide}>
+                  Complete my résumé
+                </button>
+              </>
+            ) : (
+              <>
+                <p>Try “Set title to Product Designer” or attach a résumé to start a new project.</p>
+              </>
+            )}
           </div>
         )}
         {thread.messages.map((m, i) =>
@@ -290,7 +343,13 @@ export function Chat({ thread, busy, ready, ai, provider, upload, action, pages 
         )}
       </div>
       <div className="composer-area">
+        {pages > 1 && warnings.length > 0 && <small className="overflow-note">{warnings[0]}</small>}
         <div className="prompts">
+          {hints.length > 0 && (
+            <button disabled={busy} onClick={guide}>
+              Fill gaps
+            </button>
+          )}
           <button disabled={busy || !ready} onClick={() => send('Check my layout')}>
             <ScanLine />
             Check layout

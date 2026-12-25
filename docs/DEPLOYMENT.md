@@ -2,9 +2,11 @@
 
 The GitHub repository is public. Deploying a running service is a separate, manual step. These files prepare a single-host pilot in ap-south-1. They do not provision a server, purchase a domain or grant AWS permissions.
 
+See [credential boundaries](ACCESS.md) for the runtime role example, the separation between deployment and model access, and local setup.
+
 ## CI and release flow
 
-[Verify studio](../.github/workflows/ci.yml) runs on pull requests and main pushes. It installs from the lockfile, checks types, tests the API and PDF, builds the client, exercises Chromium, checks shell syntax and audits runtime dependencies. It packages only dist, server, shared and the npm manifests. Test data is synthetic. The CI job has read-only repository access.
+[Verify studio](../.github/workflows/ci.yml) runs on pull requests and main pushes. It checks tracked files and configuration names, installs from the lockfile, checks types, tests the API and PDF, builds the client, exercises Chromium, checks shell syntax and audits runtime dependencies. It packages only dist, server, shared and the npm manifests. A second release check inspects the archive paths before upload. Test data is synthetic. The CI job has read-only repository access.
 
 [Deploy studio](../.github/workflows/deploy.yml) is a manual main-branch workflow. It runs the same checks, downloads that run’s verified artifact and obtains a short-lived AWS role session. The release goes to a private S3 prefix. Systems Manager runs a preinstalled activation script on exactly one configured instance. The script verifies the digest, installs locked runtime packages as a non-root user, switches the current symlink, restarts systemd and probes the local server. A failed local health check attempts to switch back to the previous release. A failed external check fails the workflow and requires investigation. A first deployment has no previous release to restore.
 

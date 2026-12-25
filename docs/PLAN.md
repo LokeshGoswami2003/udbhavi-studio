@@ -14,7 +14,7 @@ An example session should take under ten minutes.
 4. Review the rendered A4 sheet. Try a different layout without changing any content. If a line spills, try tighter spacing first. Make any content cuts explicit.
 5. Export the exact PDF visible in the preview. Restore an older version and check that the corresponding text and links return.
 
-**Working now** — Steps 1–5 for supported inputs, manual edits, local commands and bounded Bedrock suggestions. The first conversation is a fictional, prewritten example with a real applicable edit. Blank projects start with an empty conversation. Format checks use the actual PDF page count reported by the viewer and simple content rules. A compact layout is a proposal, never a guarantee of one page.
+**Working now** — Steps 1–5 for supported inputs, manual edits, local commands and bounded Bedrock suggestions. The sample conversation is a fictional, prewritten example with a real applicable edit. Blank projects start with an empty conversation. The server measures page count, page usage and split bullets in the same rendering pass that creates a PDF. It checks proposed changes again and returns a before/after count. The browser displays issues in the preview footer and the chat. A compact layout is a proposal, never a guarantee of one page.
 
 **Next** — A target job, a map from each claim to supporting text, and a review list for missing qualifications. The first release can stay free by keeping editing, rendering and export independent of an inference budget. Leave billing, shared editing, template sales and other document types out of the first pilot.
 
@@ -32,9 +32,9 @@ The [first plan](https://github.com/LokeshGoswami2003/udbhavi/blob/main/docs/PLA
 
 ## Proposed design and navigation
 
-[Desktop workspace](studio.png) · [Mobile editor](phone.png) · [Mobile preview](phone-preview.png)
+[Welcome](welcome.png) · [Template gallery](templates.png) · [Desktop workspace](studio.png) · [Mobile editor](phone.png) · [Mobile preview](phone-preview.png)
 
-Use the workspace itself as the first screen. The document is the main visual. A short sample conversation teaches the interaction without a tutorial. Keep project switching and export in the header, conversation and direct editing on the left, and document presentation controls on the right.
+Offer import, guided setup, the template gallery and the fictional sample on a new guest’s first visit. Reopen the latest project on return. The document is the main visual. A short sample conversation teaches the interaction without a tutorial. Keep project switching and export in the header, conversation and direct editing on the left, and document presentation controls on the right.
 
 | Surface | Primary action | Recovery |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ flowchart LR
   G --> U
 ~~~
 
-**Source of truth.** The résumé contains name, professional title, contact, summary, ordered experience, projects, education, skills, template and spacing. Each entry has a title, subtitle, dates and one bullet per line. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. SQLite commits the current project and immutable snapshot together.
+**Source of truth.** The résumé stores name, professional title, contact, summary, experience, projects, education, skills, awards and credentials, career stage, template, spacing, accent color, typeface and preferred first section. Entries can have a title, subtitle, dates, bullet lines and a reference link. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. SQLite commits the current project and immutable snapshot together.
 
 | Storage | Current contents | Scaling step |
 | --- | --- | --- |
@@ -81,9 +81,11 @@ flowchart LR
 
 ## Assistant policy and provider choices
 
-1. Deterministic commands handle formatting, template selection and explicit field replacements. Rendered page count is authoritative for the current viewer. Add line and section measurements to detect single-line spillover, headings stranded at page bottoms, sparse last pages, missing glyphs and oversized blocks.
+[Access, provider isolation and a draft ChatGPT interest statement](ACCESS.md)
+
+1. Deterministic commands handle formatting, template selection and explicit field replacements. Rendered page count is authoritative for the current viewer. The renderer measures sparse last pages and split bullets. Add line-level diagnostics for stranded headings and exact glyph coverage.
 2. The optional hosted adapter uses [Bedrock Converse with Kimi K3.1](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html) through the India profile in Mumbai. Its geography includes Mumbai and Hyderabad. Remove name and contact fields from model input. Other entries and recent messages may contain personal details. Show this before selection. Do not send raw files.
-3. A suggestion may replace the summary or one experience entry’s bullets. The server validates the shape and rejects changed numeric tokens and added URLs. Human review is still needed for wording, factual context and qualifications. The model can ask for missing facts. A timeout, bad output or exhausted budget leaves the draft editable. Do not silently switch providers.
+3. A suggestion can revise one summary, one experience or project entry’s bullets, or one bounded styling choice. The guide asks for missing information and allows skipping. Formatting commands and gap checks avoid model calls. The server checks model rewrites for changed numeric tokens and new HTTP links. It can draft a missing summary from provided facts without adding numbers. Human review is still needed for wording, factual context and qualifications. The model can ask for missing facts. A timeout, bad output or exhausted budget leaves the draft editable. Do not silently switch providers.
 4. Keep account login and inference entitlement separate. [Website sign-in](https://developers.openai.com/siwc/website) is a limited partner integration. [ChatGPT plan usage](https://developers.openai.com/siwc/quickstart) needs separate authorization for eligible Responses API requests. For a hosted release, obtain access before offering it. For an eligible [local or open-source client](https://developers.openai.com/siwc/token-sharing-open-source), prototype browser authorization, per-host identity, validated OAuth scopes, local credential storage and revocation. A public GitHub repo alone does not establish eligibility. ChatGPT plans cannot fund AWS inference.
 5. If first-party OpenAI API support is needed, add a server-funded Responses adapter returning the same validated proposal contract. Keep per-provider budgets and user consent independent.
 
