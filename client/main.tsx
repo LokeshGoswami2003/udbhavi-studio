@@ -6,6 +6,7 @@ import { LinkPlacement } from './LinkPlacement.tsx'
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Ellipsis,
   FolderClosed,
   Plus,
   FileDown,
@@ -19,7 +20,6 @@ import {
   PenLine,
   FileText,
   Upload,
-  LayoutGrid,
   BriefcaseBusiness,
   ChevronRight,
   Copy,
@@ -35,10 +35,10 @@ import {
   X,
 } from 'lucide-react'
 import { api, download, extract, sendChat } from './io.ts'
-import { fieldIssue, focusField } from './validation.ts'
+import { shortcutKey, fieldIssue, focusField } from './validation.ts'
 import { chatFull, maxCoachingNote, maxThreads, type ChatControls } from '../shared/chat.ts'
 import { Gallery, StartForm, Guide } from './Start.tsx'
-import { Dashboard, Loading, ProjectList, Welcome } from './Home.tsx'
+import { clearThumbnails, rememberThumbnail, Dashboard, Loading, ProjectList, Welcome } from './Home.tsx'
 import {
   questions,
   detailTarget,
@@ -57,7 +57,7 @@ import {
 } from '../shared/templates.ts'
 import { Source, Splitter, VersionComparison } from './Workbench.tsx'
 import { Preview } from './Preview.tsx'
-import { Chat, Dialog, Mark, ResumeFields, PasswordField } from './components.tsx'
+import { Chat, Dialog, DiscardDialog, Mark, ResumeFields, PasswordField } from './components.tsx'
 import { ChatList, JobDescription } from './ChatExtras.tsx'
 import {
   sectionOrder,
@@ -87,12 +87,13 @@ import './experience.css'
 const titles = {
   notes: 'Start from rough notes',
   projects: 'Your résumés',
+  export: 'Export résumé',
   manage: 'Manage résumé',
   jobCopy: 'Make a copy for a job',
   create: 'Start a résumé',
   browse: 'Browse templates',
   layout: 'Spacing & fit',
-  ats: 'PDF readability',
+  ats: 'Check text & order',
   rename: 'Rename résumé',
   import: 'Import résumé',
   remove: 'Delete résumé?',
@@ -156,7 +157,8 @@ function rememberProject(s: Session, p: Project): Session {
   const prior = s.projects.find(item => item.id === p.id)
   const updated = {
     ...prior, id: p.id, title: p.title, role: p.resume.role, updated: Date.now(),
-    version: p.version, chats: p.threads.length,
+    template: p.resume.structure ? undefined : p.resume.template,
+    version: p.version, chats: p.threads.length, jobCopy: p.jobCopy,
     reviewThread: pendingThread(p)?.id,
   }
   return { ...s, projects: [updated, ...s.projects.filter(item => item.id !== p.id)] }
@@ -168,9 +170,23 @@ function App() {
   const [currentId, setCurrentId] = useState('')
   const [threadId, setThread] = useState('')
   const chatDrafts = useRef(new Map<string, string>())
+  const shortenAction = useRef<(text: string) => void>(null)
   const designAction = useRef<() => void>(null)
+  const [discard, setDiscard] = useState<{ next: string; proceed: () => void }>()
+  const [notice, setNotice] = useState<{ text: string }>()
+  const notify = (text: string) => setNotice({ text })
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(undefined), 2800)
+    return () => clearTimeout(timer)
+  }, [notice])
+  function protect(next: string, proceed: () => void) {
+    if (dirty) setDiscard({ next, proceed })
+    else proceed()
+  }
   const [modal, setModal] = useState<Modal>()
   const [view, setView] = useState<View>('chat')
+  const [hasDesignTool, setHasDesignTool] = useState(false)
   const [mobilePreview, displayPreview] = useState(false)
   const [transferNeeded, setTransferNeeded] = useState(false)
   const [conflict, setConflict] = useState(false)
@@ -317,7 +333,7 @@ function App() {
     setModal(undefined)
   }
   function open(m: Modal) {
-    if (dirty && ['projects', 'history', 'templates', 'spacing', 'import', 'account'].includes(m)) {
+    if (dirty && ['projects', 'manage', 'history', 'templates', 'spacing', 'import', 'account'].includes(m)) {
       setError('Save or cancel your edits first.')
       return
     }
@@ -528,6 +544,11 @@ function App() {
       visit(target?.id, false)
     }
     const shortcut = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && view === 'edit' && screen === 'editor') {
+        e.preventDefault()
+        if (dirty && !working.current) save()
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !modal && !working.current && !welcome) {
         e.preventDefault()
         if (home) document.querySelector<HTMLInputElement>('.library-filter input')?.focus()
@@ -545,7 +566,7 @@ function App() {
       window.removeEventListener('popstate', navigate)
       window.removeEventListener('keydown', shortcut)
     }
-  }, [currentId, project, session, modal, dirty, screen])
+  }, [currentId, project, session, modal, dirty, screen, view, draft])
   useEffect(() => {
     if (!dirty) return
     const warn = (e: BeforeUnloadEvent) => {
@@ -584,6 +605,7 @@ function App() {
       if ('type' in data && data.type === 'target' && updated.id !== project?.id) {
         setSession(current => current && rememberProject(current, updated))
         choose(updated)
+        notify('Created a copy for this job')
         return
       }
       if (updated.version === project?.version) updated.resume = project.resume
@@ -591,6 +613,12 @@ function App() {
       setSession(current => current && rememberProject(current, updated))
       setDraft(undefined)
       setInvalid(false)
+      if ('type' in data) {
+        if (data.type === 'coachingNote') notify('Goal & tone saved')
+        if (data.type === 'reverseEdit' && 'direction' in data)
+          notify(data.direction === 'undo' ? 'Last edit undone' : 'Edit restored')
+        if (data.type === 'save' || (data.type === 'reply' && 'accept' in data && data.accept)) notify('Changes saved')
+      }
       if ('type' in data && data.type === 'renameThread') return
       if ('type' in data && data.type === 'deleteThread') {
         forgetChatDrafts(
@@ -774,6 +802,7 @@ function App() {
       ? 'Export draft PDF'
       : 'Export PDF'
   async function signedOut() {
+    clearThumbnails()
     chatDrafts.current.clear()
     for (const p of session!.projects) sessionStorage.removeItem('studio:chat:' + p.id)
     localStorage.removeItem('studio:started')
@@ -809,7 +838,7 @@ function App() {
         : !account
           ? 'Sign in to use Kimi'
           : mode === 'import'
-            ? layoutOnly ? 'Try a new layout' : 'Organize with Kimi'
+            ? layoutOnly ? 'Restyle page' : 'Organize with Kimi'
             : 'Write my first draft'}
     </button>
   )
@@ -906,11 +935,10 @@ function App() {
             disabled={busy}
             onClick={() => {
               if (missing) {
-                if (!dirty || confirm('Discard your unsaved edits and return to your résumés?'))
-                  void run(() => load('home'))
+                protect('Return to your résumés without saving these edits.', () => void run(() => load('home')))
                 return
               }
-              if (!dirty || confirm('Discard your unsaved edits and load the latest version?')) {
+              protect('Load the latest saved version and lose your unsaved edits.', () => {
                 void run(async () => {
                   try {
                     choose(await api<Project>(path))
@@ -919,7 +947,7 @@ function App() {
                     throw e
                   }
                 })
-              }
+              })
             }}
           >
             {missing ? 'All résumés' : 'Load latest'}
@@ -960,10 +988,39 @@ function App() {
           Start from rough notes
         </button>
       )}
-      <button className="item" onClick={() => visit()} disabled={busy}>
-        <LayoutGrid /> All résumés
-      </button>
+
       <ProjectList compact projects={session.projects} current={project.id} open={id => visit(id)} busy={busy} />
+    </>
+  )
+  const downloads = project && r && proof && (
+    <>
+      {!home && <>
+        <p>{reviewing ? 'PDF and Word include the proposed changes.' : dirty ? 'PDF and Word include your unsaved edits.' : 'Choose a file format for your résumé.'}</p>
+        <button className="item" disabled={!pdf || invalid} onClick={() => {
+          if (report?.warnings.some(w => w.startsWith('Missing PDF font glyphs'))) return open('layout')
+          if (!pdf) return
+          download(pdf, (proof.name || project.title) + (reviewing ? ' - Revised.pdf' : dirty ? ' - Draft.pdf' : ' - Resume.pdf'))
+          close()
+          notify('PDF download started')
+        }}><Download />{exportLabel}</button>
+      </>}
+      <button className="item" disabled={busy || invalid || !schema.safeParse(proof).success}
+        onClick={() => void run(async () => {
+          const { buildDocx } = await import('./docxExport.ts')
+          download(buildDocx(home ? project.resume : proof), project.title + (reviewing ? ' - Revised' : dirty ? ' - Draft' : '') + '.docx')
+          close()
+          notify('Word download started')
+        })}>
+        <FileDown /> Download as Word
+      </button>
+      <button className="item" onClick={() => {
+        download(new Blob([JSON.stringify(project.resume, null, 2)], { type: 'application/json' }), project.title + '.json')
+        close()
+        notify('Backup download started')
+      }}>
+        <FileDown /> Download a backup
+      </button>
+      <small>A backup contains the last saved résumé and layout. Chats and past versions stay here.</small>
     </>
   )
   const projectActions = project && (
@@ -982,30 +1039,7 @@ function App() {
         <Copy />
         Make a copy
       </button>
-      <button
-        className="item"
-        onClick={() =>
-          void run(async () => {
-            const { buildDocx } = await import('./docxExport.ts')
-            download(buildDocx(r ?? project.resume), project.title + '.docx')
-          })
-        }
-      >
-        <FileDown />
-        Download as Word
-      </button>
-      <button
-        className="item"
-        onClick={() =>
-          download(
-            new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }),
-            project.title + '.json',
-          )
-        }
-      >
-        <FileDown />
-        Download a backup
-      </button>
+      {home && downloads}
       <details className="advanced-tools">
         <summary>Advanced</summary>
         <button
@@ -1065,6 +1099,9 @@ function App() {
           e.target.value = ''
         }}
       />
+      <div className="notice-region" aria-live="polite">{notice && <span>{notice.text}</span>}</div>
+      {discard && <DiscardDialog next={discard.next} keep={() => setDiscard(undefined)}
+        discard={() => { setDiscard(undefined); discard.proceed() }} />}
       {dragging && <div className="drop-overlay"><Upload />Drop one résumé to review it</div>}
       {!modal && (reading || opening) && <div role="status" className="task-strip">
         <LoaderCircle className="spin" /><span>{reading || 'Opening ' + opening + '…'}</span>
@@ -1114,8 +1151,10 @@ function App() {
               <span>{project.title}</span>
               <ChevronDown size={15} />
             </button>
+            <button className="icon project-actions" aria-label="Résumé actions" title="Résumé actions"
+              disabled={busy} aria-haspopup="dialog" onClick={() => open('manage')}><Ellipsis /></button>
             <span className="grow" />
-            <span className="saved">
+            <span className="saved" role="status">
               {account && !dirty && !reviewing && <CloudCheck />}
               {dirty
                 ? 'Unsaved edits'
@@ -1142,24 +1181,14 @@ function App() {
               <History />
             </button>
             <button
-              aria-label={exportLabel}
-              title={exportLabel}
-              disabled={!pdf || invalid}
+              aria-label="Export" title="Export résumé" aria-haspopup="dialog"
+              disabled={invalid || busy}
               data-preview={reviewing ? 'proposal' : dirty ? 'draft' : 'saved'}
               className="primary export"
-              onClick={() => {
-                if (report?.warnings.some((w) => w.startsWith('Missing PDF font glyphs')))
-                  return open('layout')
-                if (pdf)
-                  download(
-                    pdf,
-                    (proof?.name || project.title) +
-                      (reviewing ? ' - Revised.pdf' : dirty ? ' - Draft.pdf' : ' - Resume.pdf'),
-                  )
-              }}
+              onClick={() => open('export')}
             >
               <Download />
-              <span>{exportLabel}</span>
+              <span>Export</span><ChevronDown size={14} />
             </button>
             <button
               disabled={busy}
@@ -1175,9 +1204,19 @@ function App() {
           <div className="workspace">
             <aside>
               <nav>
-                <button
+                <div role="tablist" aria-label="Résumé editor" onKeyDown={event => {
+                  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]:enabled'))
+                  const current = tabs.indexOf(event.target as HTMLButtonElement)
+                  if (current < 0 || !['Home','End','ArrowLeft','ArrowRight'].includes(event.key)) return
+                  event.preventDefault()
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+                    (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+                  tabs[next].focus()
+                }}>
+                <button role="tab" id="chat-tab" aria-controls="editor-panel"
+                  tabIndex={view === 'chat' ? 0 : -1}
                   className={view === 'chat' && !guiding ? 'active' : ''}
-                  aria-pressed={view === 'chat' && !guiding}
+                  aria-selected={view === 'chat'}
                   onClick={() =>
                     dirty
                       ? setError('Save or cancel your edits first.')
@@ -1190,7 +1229,9 @@ function App() {
                 <button
                   disabled={busy}
                   className={view === 'edit' ? 'active' : ''}
-                  aria-pressed={view === 'edit'}
+                  role="tab" id="edit-tab" aria-controls="editor-panel"
+                  tabIndex={view === 'chat' ? -1 : 0}
+                  aria-selected={view !== 'chat'}
                   onClick={() =>
                     dirty && view !== 'edit'
                       ? setError('Save or cancel your edits first.')
@@ -1200,6 +1241,7 @@ function App() {
                   <PenLine />
                   Edit
                 </button>
+                </div>
                 <button className="mobile" onClick={() => displayPreview(true)}>
                   <PanelRight />
                   Preview
@@ -1232,6 +1274,8 @@ function App() {
                   </>
                 )}
               </nav>
+              <div className="editor-panel" role="tabpanel" id="editor-panel"
+                aria-labelledby={view === 'chat' ? 'chat-tab' : 'edit-tab'}>
               {view === 'chat' && guiding ? (
                 <Guide
                   r={r}
@@ -1270,18 +1314,19 @@ function App() {
                     </div>
                   )}
                   <div className="edit-footer">
+                    {dirty && <small className="grow">Unsaved changes</small>}
                     {suggestion && !dirty && <small className="grow">Editing saved version</small>}
                     <button
                       className="quiet"
-                      onClick={() => {
-                        if (dirty && !confirm('Discard your unsaved edits?')) return
+                      disabled={busy}
+                      onClick={() => protect('Return to chat without saving these edits.', () => {
                         setDraft(undefined)
                         setInvalid(false)
                         setView('chat')
                         setError('')
-                      }}
+                      })}
                     >
-                      Cancel
+                      {dirty ? 'Discard' : 'Cancel'}
                     </button>
                     <button className="primary" disabled={!dirty || busy || invalid} onClick={save}>
                       Save changes
@@ -1292,13 +1337,15 @@ function App() {
                 <Chat
                   key={thread.id}
                   designAction={designAction}
+                  hasDesignTool={hasDesignTool}
+                  shortenAction={shortenAction}
                   showPreview={() => displayPreview(true)}
                   drafts={chatDrafts.current}
                   manageChats={project.threads.length >= maxThreads ? () => open('threads') : undefined}
                   checkPDF={() => open('ats')}
-                  editField={(path) => {
+                  editField={(path, text) => {
                     setView('edit')
-                    focusField(path)
+                    focusField(path, text)
                   }}
                   editTarget={() => open('target')}
                   editPreferences={() => open('coachingNote')}
@@ -1336,6 +1383,7 @@ function App() {
                   action={action}
                 />
               )}
+              </div>
             </aside>
             <Splitter />
             <button className="mobile back" onClick={() => displayPreview(false)}>
@@ -1344,7 +1392,22 @@ function App() {
             </button>
             <Preview
               key={project.id}
+              capture={proof === project.resume ? canvas => rememberThumbnail(project.id, project.version, canvas) : undefined}
+              designVisible={setHasDesignTool}
               resume={proof!}
+              edit={!busy && !dirty && !reviewing ? target => {
+                expand(false)
+                displayPreview(false)
+                setGuiding(false)
+                setView('edit')
+                focusField(target.path, target.heading ? undefined : target.text)
+              } : undefined}
+              shorten={ai && !busy && !quote && !guiding && view === 'chat' && !pending && !chatFull(thread.messages.length)
+                ? text => {
+                  expand(false)
+                  displayPreview(false)
+                  shortenAction.current?.(text)
+                } : undefined}
               quote={(text) => {
                 if (dirty) {
                   setError('Save or cancel your edits first.')
@@ -1545,7 +1608,7 @@ function App() {
                     report.pages +
                     ' pages. Two pages can be appropriate for substantial experience.'}
               </p>
-              <button className="quiet" disabled={!pdf} onClick={() => open('ats')}>Check PDF readability</button>
+              <button className="quiet" disabled={!pdf} onClick={() => open('ats')}>Check text &amp; order</button>
               {report.bodyPt && (
                 <small>
                   Body text · {report.bodyPt} pt{' '}
@@ -1693,7 +1756,8 @@ function App() {
             </>
           )}
           {modal === 'projects' && projectMenu}
-          {(modal === 'projects' || modal === 'manage') && projectActions}
+          {modal === 'manage' && projectActions}
+          {modal === 'export' && downloads}
           {modal === 'remove' && project && (
             <>
               <p>Delete “{project.title}” and all of its chats and versions? This cannot be undone.</p>
@@ -1735,6 +1799,25 @@ function App() {
           )}
           {modal === 'import' && imported && (
             <>
+              {(links.length > 0 || scanNote) && (
+                <div className="import-steps" aria-label="Review before saving">
+                  <button onClick={() => { setEditReview(true); focusField('name') }}>1. Details</button>
+                  <ChevronRight />
+                  <button onClick={() => {
+                    setViewOriginal(false)
+                    setEditReview(false)
+                    showDraft(false)
+                    requestAnimationFrame(() => {
+                      const list = document.querySelector<HTMLDetailsElement>('.review-body .link-list')
+                      if (list) list.open = true
+                      const target = list?.querySelector('summary') ?? document.querySelector<HTMLElement>('.scan-note')
+                      target?.focus({ preventScroll: true })
+                      target?.scrollIntoView({block:'nearest'})
+                    })
+                  }}>2. {links.length ? 'Check links' : 'Check scan'}</button>
+                  <ChevronRight /><span>3. Save</span>
+                </div>
+              )}
               <div
                 className={'review' + (editReview ? ' editing-fields' : '')}
                 key={machine ? 'ai' : 'manual'}
@@ -1838,7 +1921,7 @@ function App() {
                   <div className="review-body">
                     {machine && !machine.onlyDesign && backup && <ImportReview local={backup} current={imported}
                       update={setImported} inspect={path => { setEditReview(true); focusField(path) }} />}
-                    {scanNote && <div role="status" className="scan-note">{scanNote}</div>}
+                    {scanNote && <div role="status" tabIndex={-1} className="scan-note">{scanNote}</div>}
                     {viewOriginal && originalPdf ? <OriginalPdf file={originalPdf} /> : previewDraft ? (
                       <DraftPreview resume={imported} />
                     ) : (
@@ -2041,6 +2124,10 @@ function App() {
                 Try “Use Campus” or “Check my layout”. Switch between Auto-save and Ask first to choose when edits are saved.
               </p>
             ))}
+          {modal === 'chatSettings' && <details className="chat-info">
+            <summary>Keyboard shortcuts</summary>
+            <p>{shortcutKey} + K opens your résumé list. {shortcutKey} + S saves in Edit. In chat, Shift + Enter starts a new line.</p>
+          </details>}
           {modal === 'account' &&
             (account ? (
               <>

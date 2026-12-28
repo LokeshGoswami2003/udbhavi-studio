@@ -93,6 +93,7 @@ export function openStore(dir: string) {
       title,
       resume,
       version: 1,
+      ...(jobDescription && { jobCopy: true }),
       threads: [
         {
           id: randomUUID(),

@@ -2,9 +2,13 @@ import { ChangeList } from './Workbench.tsx'
 import { fieldIssue } from './validation.ts'
 import { ChatTools, CoachNote } from './Coach.tsx'
 import { SelectedText, UserMessage } from './ChatExtras.tsx'
+import { changedLine, textTargets } from './pdfText.ts'
 import { auditResume } from '../shared/coachChips.ts'
 import {
   chatFull,
+  maxChatMessages,
+  maxSelectionLength,
+  splitSelection,
   chatStages,
   editCommand,
   editShortcut,
@@ -20,7 +24,7 @@ import {
   type ChatControls,
 } from '../shared/chat.ts'
 import { activeCoaching, pendingCoachIndex } from '../shared/coaching.ts'
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useMemo, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   Plus,
   Check,
@@ -113,6 +117,20 @@ export function Mark({ size = 28 }: { size?: number }) {
     </svg>
   )
 }
+export function DiscardDialog({ keep, discard, next }: {
+  keep: () => void
+  discard: () => void
+  next?: string
+}) {
+  return <Dialog title="Discard your changes?" close={keep}>
+    <p>{next ?? 'You’ll lose the changes you made here.'}</p>
+    <div className="row discard-actions">
+      <button className="primary" onClick={keep}>Keep editing</button>
+      <button className="danger" onClick={discard}>Discard changes</button>
+    </div>
+  </Dialog>
+}
+
 export function Dialog({
   title,
   focusSearch = false,
@@ -132,9 +150,11 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const changed = useRef(false)
+  const [confirming, confirmClose] = useState(false)
   function dismiss() {
     if (locked) return
-    if (!guardChanges || !changed.current || confirm('Discard your unsaved changes?')) close()
+    if (guardChanges && changed.current) confirmClose(true)
+    else close()
   }
   useEffect(() => {
     const d = ref.current!
@@ -148,6 +168,7 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
+    changed.current = false
     dialog.scrollTop = 0
     const focus = focusSearch
       ? dialog.querySelector<HTMLInputElement>('input[type=search]')
@@ -155,6 +176,7 @@ export function Dialog({
     focus?.focus({preventScroll:true})
   }, [title, focusSearch])
   return (
+    <>
     <dialog
       ref={ref}
       aria-label={title}
@@ -189,6 +211,8 @@ export function Dialog({
         {children}
       </div>
     </dialog>
+    {confirming && <DiscardDialog keep={() => confirmClose(false)} discard={() => { confirmClose(false); close() }} />}
+    </>
   )
 }
 
@@ -673,12 +697,14 @@ function newTurnId() {
 }
 
 type ChatProps = {
+  hasDesignTool: boolean
   designAction?: Ref<() => void>
+  shortenAction?: Ref<(text: string) => void>
   showPreview: () => void
   drafts: Map<string, string>
   manageChats?: () => void
   checkPDF: () => void
-  editField: (path: string) => void
+  editField: (path: string, text?: string) => void
   editTarget: () => void
   editPreferences: () => void
   thread: Thread
@@ -703,6 +729,8 @@ type ChatProps = {
 }
 export function Chat({
   designAction,
+  hasDesignTool,
+  shortenAction,
   showPreview,
   drafts,
   manageChats,
@@ -767,7 +795,7 @@ export function Chat({
   function updateScroll() {
     const el = log.current
     if (!el?.clientHeight) return
-    const away = el.scrollHeight - el.clientHeight - el.scrollTop > 96
+    const away = el.scrollHeight - el.clientHeight - el.scrollTop > 36
     readingEarlier.current = away
     setShowLatest(away)
   }
@@ -805,8 +833,16 @@ export function Chat({
           : log.current.scrollHeight
     }
   }, [thread.messages.length, pending, thread.messages.at(-1)?.status])
+  useEffect(() => {
+    const el = log.current
+    if (!streamText || !el || readingEarlier.current) return
+    const frame = requestAnimationFrame(() => {
+      if (!readingEarlier.current) el.scrollTop = el.scrollHeight
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [streamText])
   const [failed, setFailed] = useState('')
-  const lastAttempt = useRef<{ text: string; turnId: string; version: number; revision: number } | null>(
+  const lastAttempt = useRef<{ text: string; turnId: string; version: number; revision: number; preview: boolean } | null>(
     null,
   )
   const started = useRef(false)
@@ -831,7 +867,47 @@ export function Chat({
     if (ai && !reviewing && !selection) void send(designRequest)
   })
 
-  async function send(text = draft, retry = false) {
+  const styles = [
+    ['Shorter', 'Shorten this without losing the facts.'],
+    ['Stronger', 'Make this stronger without changing the facts.'],
+    ['Plain language', 'Rewrite this in plain language. Keep the facts the same.'],
+  ] as const
+  function rewrite(value: string, prompt: string) {
+    if (!value || value.length > maxSelectionLength || atLimit || staleSelection) return
+    void send(prompt + ' Show me a preview.' + selectionMarker + '“' + value + '”', false, true)
+  }
+  useImperativeHandle(shortenAction, () => text => rewrite(text, styles[0][1]))
+  function styleChoices(value: string) {
+    return <div className="rewrite-choices" role="group" aria-label="Preview a rewrite">
+      {styles.map(([label, prompt]) =>
+        <button type="button" disabled={busy || staleSelection} key={label}
+          onClick={() => rewrite(value, prompt)}>{label}</button>
+      )}
+    </div>
+  }
+  const last = thread.messages.at(-1)
+  const prior = thread.messages.at(-2)
+  const rejected = last?.from === 'studio' && !last.change && prior?.from === 'you' &&
+    last.base === version && /unchanged|couldn’t|could not|left (it|the|that)|didn’t change/i.test(last.text)
+  const blockedText = splitSelection(failed || (rejected ? prior.text : '')).selection
+  const recovery = blockedText && !staleSelection && !reviewing ? textTargets(resume)(blockedText) : undefined
+  const alternative = useMemo(() => {
+    if (!ai || !last?.change || !last.before || last.designOnly) return
+    const applied = editShortcut(last, version) === 'undo'
+    if (!applied && (last.status || last.base !== version)) return
+    const {field, value} = last.change
+    let line: string | undefined
+    if (field === 'document') line = changedLine(JSON.parse(last.before), JSON.parse(value))?.text
+    if (field === 'summary') line = value
+    if (field === 'details' || field === 'projectDetails') {
+      const old = last.before.split('\n')
+      const updates = value.split('\n').filter((text,i) => text !== old[i])
+      if (updates.length === 1) line = updates[0]
+    }
+    if (line && line.length <= maxSelectionLength && !line.includes('\n')) return line
+  }, [ai, last, version])
+
+  async function send(text = draft, retry = false, preview = false) {
     if (staleSelection && (text === draft || retry)) return
     if (
       !text.trim() ||
@@ -877,7 +953,7 @@ export function Chat({
       return
     }
     const request = !retry && selection && text === draft ? text + quote : text
-    const sentDraft = text === draft || (retry && text === draft + quote)
+    const sentDraft = (!preview && text === draft) || (retry && text === draft + quote)
     const controller = new AbortController()
     const previous = lastAttempt.current
     const revision = thread.revision ?? 0
@@ -889,7 +965,8 @@ export function Chat({
       noteHistory('This browser couldn’t start a message. Your draft is still here. Try an updated browser or an HTTPS connection.')
       return
     }
-    lastAttempt.current = { text: request, turnId, version, revision }
+    const previewOnly = preview || !!(retry && previous?.text === request && previous.preview)
+    lastAttempt.current = { text: request, turnId, version, revision, preview: previewOnly }
     activeTurn.current = controller
     setStage('reading')
     setStreamText('')
@@ -904,7 +981,7 @@ export function Chat({
         turnId,
         revision,
         ai,
-        direct: instant,
+        direct: instant && !previewOnly,
       },
       ai
         ? {
@@ -922,7 +999,7 @@ export function Chat({
       if (!controller.signal.aborted || !sentDraft || input.current?.value) setFailed(request)
     } else {
       lastAttempt.current = null
-      if (sentDraft) clear(selection)
+      if (sentDraft || (quote && request.endsWith(quote))) clear(selection)
     }
     setPending('')
     setStreamText('')
@@ -956,6 +1033,7 @@ export function Chat({
           <div className="empty chat-intro">
             <BriefcaseBusiness size={34} />
             <h2>How do you match this job?</h2>
+            <strong className="job-intro">{thread.jobDescription.split('\n', 1)[0]}</strong>
             <p>I’ll show you where your experience matches the job and what might be missing. Your résumé stays as it is.</p>
             <button className="primary" disabled={busy} onClick={() => send(fitRequest)}>
               See how I match
@@ -985,11 +1063,6 @@ export function Chat({
             >
               {hasWork ? 'Review my résumé' : 'Help me get started'}
             </button>
-            {hasWork && ai && !auditTips.length && (
-              <button className="quiet design-chat" disabled={busy} onClick={() => send(designRequest)}>
-                <PanelsTopLeft /> Try a new layout
-              </button>
-            )}
             {auditTips.length > 0 && (
               <div className="audit-tips" role="group" aria-label="Ideas for your résumé">
                 <small className="audit-heading">Or pick one thing to work on</small>
@@ -1066,6 +1139,12 @@ export function Chat({
                   void action({ type: 'reply', index: i, accept, ...threadRef })
                 }}
               />
+              {i === thread.messages.length - 1 && alternative && !selection && !pending && !atLimit && !draft && (
+                <details className="rewrite-more">
+                  <summary>Try another style</summary>
+                  {styleChoices(alternative)}
+                </details>
+              )}
             </div>
           ),
         )}
@@ -1166,6 +1245,14 @@ export function Chat({
           </div>
         ) : (
           <>
+            {thread.messages.length >= maxChatMessages - 10 && !pending && !reviewing && (
+              <div className="chat-continuation">
+                <span>This chat is almost full. You’ll keep your résumé{thread.jobDescription && (thread.coachingNote ? ', job' : ' and job')}{thread.coachingNote && ' and goal'}.</span>
+                <button disabled={busy} onClick={manageChats ?? (() => action({ type: 'thread', continuation: threadRef }))}>
+                  {manageChats ? 'Manage chats' : 'Start fresh chat'}
+                </button>
+              </div>
+            )}
             {reviewing && pendingIndex < thread.messages.length - 1 && !pending && (
               <button className="resume-coach" disabled={busy} onClick={showPending}>
                 <AlignLeft /> Review pending change
@@ -1187,6 +1274,12 @@ export function Chat({
               <button className="resume-coach" disabled={busy} onClick={() => send(unanswered)}>
                 <MessageCircleQuestion /> Ask Kimi about my last message
               </button>
+            )}
+            {recovery && !pending && (
+              <button className="resume-coach" disabled={busy} onClick={() => {
+                clear(selection)
+                editField(recovery.path, blockedText)
+              }}>Edit this line manually</button>
             )}
             {failed && (
               <button
@@ -1214,11 +1307,7 @@ export function Chat({
                       <BriefcaseBusiness size={13} /> See how I match
                     </button>
                   )
-                ) : (
-                  <button type="button" disabled={busy} onClick={() => send(designRequest)}>
-                    <PanelsTopLeft size={13} /> New layout
-                  </button>
-                )}
+                ) : null}
                 <button type="button" disabled={busy || !ready} onClick={checkPDF}>
                   <FileCheck2 size={13} /> Check PDF text
                 </button>
@@ -1242,6 +1331,7 @@ export function Chat({
                   }}
                 />
               )}
+              {ai && selection && !pending && !draft && !staleSelection && styleChoices(selection)}
               <textarea
                 ref={input}
                 aria-invalid={excess > 0}
@@ -1342,20 +1432,18 @@ export function Chat({
                   {ai && !reviewing && thread.jobDescription && canPrioritize(resume) && (
                     <button onClick={() => send(priorityRequest)}><AlignLeft /> Put my best points first</button>
                   )}
-                  <button disabled={!ready} onClick={checkPDF}><FileCheck2 /> Check PDF readability</button>
+                  <button disabled={!ready} onClick={checkPDF}><FileCheck2 /> Check text &amp; order</button>
                   {ai && !reviewing && thread.jobDescription && hasWork && (
                     <button onClick={() => send(summaryPreview)}>
                       <BriefcaseBusiness /> Try a new summary
                     </button>
                   )}
-                  {ai && hasWork && !reviewing && (
-                    <button onClick={() => send(designRequest)}>
-                      <PanelsTopLeft /> Try a new layout
-                    </button>
+                  {ai && !hasDesignTool && !reviewing && hasWork && (
+                    <button onClick={() => send(designRequest)}><PanelsTopLeft /> Restyle page</button>
                   )}
                   {ai && (
                     <button disabled={!ready} onClick={() => send('Check my layout')}>
-                      <ScanLine /> Check layout
+                      <ScanLine /> Check spacing &amp; fit
                     </button>
                   )}
                   {ai && pages > 1 && (
@@ -1371,7 +1459,7 @@ export function Chat({
                         </button>
                       )}
                       <button disabled={!ready} onClick={() => send('Check my layout')}>
-                        <ScanLine /> Check layout
+                        <ScanLine /> Check spacing &amp; fit
                       </button>
                       {pages > 1 ? (
                         <button disabled={!ready} onClick={() => send('Fit my résumé on one page')}>

@@ -3,11 +3,10 @@ import {
   ArrowRight,
   Upload,
   Check,
-  LoaderCircle,
   Search,
 } from 'lucide-react'
 import { Mark } from './components.tsx'
-import { useProof } from './DocumentProof.tsx'
+import { PaperSkeleton, useProof } from './DocumentProof.tsx'
 import { blank, templates, withTemplate, sectionName, entryKeys, maxDocumentPages, type Resume } from '../shared/resume.ts'
 import { categories, designs, earlyCareerRole, recommend, type Template, type Category } from '../shared/templates.ts'
 import { questions } from '../shared/guide.ts'
@@ -76,6 +75,9 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
             value={query}
             onChange={(e) => search(e.target.value)}
           />
+          {(query || category !== 'All') && choices.length > 0 && (
+            <button className="clear-gallery" onClick={() => { search(''); filter('All') }}>Clear filters</button>
+          )}
         </div>
         <div className="filters">
           {categories.map((c) => (
@@ -135,7 +137,7 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
           ) : proof?.template === selection ? (
             <div ref={holder} aria-label="First page of your draft" />
           ) : (
-            <LoaderCircle className="spin" />
+            <PaperSkeleton />
           )}
         </div>
         <div className="choice-summary">

@@ -289,11 +289,12 @@ export type Thread = {
   jobDescription?: string
   contextStart?: number
 }
-export type Project = { id: string; title: string; version: number; resume: Resume; threads: Thread[] }
-export type ProjectSummary = Pick<Project, 'id' | 'title'> & {
+export type Project = { jobCopy?: boolean; id: string; title: string; version: number; resume: Resume; threads: Thread[] }
+export type ProjectSummary = Pick<Project, 'id' | 'title' | 'jobCopy'> & {
   updated?: number
   version?: number
   role?: string
+  template?: Resume['template'] | null
   reviewThread?: string | null
   chats?: number
   sample?: number

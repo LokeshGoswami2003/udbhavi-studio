@@ -1354,13 +1354,6 @@ dialog.wide:has(.review) {
   margin: 12px 0;
 }
 @media (max-width: 960px) {
-  header .export[data-preview='proposal']::after {
-    content: 'Revised PDF';
-    font-size: 12px;
-  }
-  header .export[data-preview='proposal'] span {
-    display: none;
-  }
   header .project {
     min-width: 0;
     flex-shrink: 1;
@@ -1409,12 +1402,6 @@ dialog.wide:has(.review) {
   }
   header .project {
     padding-inline: 2px;
-  }
-  header .export[data-preview='proposal'] {
-    gap: 5px;
-  }
-  header .export[data-preview='proposal']::after {
-    content: 'Revised';
   }
   header .brand {
     display: none;

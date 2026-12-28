@@ -105,6 +105,33 @@ function when(time?: number) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() !== today.getFullYear() && { year: 'numeric' }) })
 }
 
+// A dashboard visit should never fetch full project records or start a PDF job.
+// Only keep a downscaled first page for saved versions seen in this tab.
+const thumbnails = new Map<string, { version: number; src: string }>()
+export function clearThumbnails() { thumbnails.clear() }
+
+export function rememberThumbnail(id: string, version: number, canvas: HTMLCanvasElement) {
+  if (thumbnails.get(id)?.version === version) return
+  const small = document.createElement('canvas')
+  small.width = 114
+  small.height = Math.round(114 * canvas.height / canvas.width)
+  const ctx = small.getContext('2d')
+  if (!ctx) return
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(canvas, 0, 0, small.width, small.height)
+  if (thumbnails.size >= 30) thumbnails.delete(thumbnails.keys().next().value!)
+  thumbnails.set(id, { version, src: small.toDataURL() })
+}
+
+function MiniPage({ project }: { project: ProjectSummary }) {
+  const cached = thumbnails.get(project.id)
+  const preview = cached && cached.version === project.version ? cached.src : undefined
+  const src = preview ?? (project.template && '/templates/' + project.template + '.png')
+  return <span className="doc-symbol" aria-hidden="true">
+    {src ? <img src={src} alt="" loading="lazy" title={preview ? 'Saved résumé' : 'Template sample'} /> : <FileText />}
+  </span>
+}
+
 export function ProjectList({ projects, open, current, busy, manage, review, compact = false }: {
   projects: ProjectSummary[]
   open: (id: string) => void
@@ -115,12 +142,15 @@ export function ProjectList({ projects, open, current, busy, manage, review, com
   compact?: boolean
 }) {
   const [query, search] = useState('')
-  const [sort, setSort] = useState('recent')
+  const [sort, setSort] = useState(() => !compact && localStorage.getItem('studio:sort') === 'name' ? 'name' : 'recent')
+  const [onlyJobs, setOnlyJobs] = useState(() => !compact && localStorage.getItem('studio:jobs') === 'on')
+  const hasCopies = !compact && projects.some(p => p.jobCopy)
   const searchBox = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
   const filter = normalize(query.trim()).split(/\s+/)
   const matches = projects.filter(p => {
+    if (hasCopies && onlyJobs && !p.jobCopy) return false
     const text = normalize([p.title, p.role].join(' '))
     return filter.every(term => text.includes(term))
   })
@@ -152,7 +182,14 @@ export function ProjectList({ projects, open, current, busy, manage, review, com
           }} />
         {!!query && <button aria-label="Clear search" onClick={clearSearch}><X /></button>}
       </div>
-      {!compact && <select aria-label="Sort résumés" value={sort} onChange={e=>setSort(e.target.value)}>
+      {hasCopies && <button className="filter-jobs" aria-pressed={onlyJobs} onClick={() => {
+        localStorage.setItem('studio:jobs', onlyJobs ? 'off' : 'on')
+        setOnlyJobs(!onlyJobs)
+      }}>Job copies</button>}
+      {!compact && <select aria-label="Sort résumés" value={sort} onChange={e=>{
+        localStorage.setItem('studio:sort', e.target.value)
+        setSort(e.target.value)
+      }}>
         <option value="recent">Recent</option><option value="name">Name A–Z</option>
       </select>}
     </div>
@@ -172,9 +209,10 @@ export function ProjectList({ projects, open, current, busy, manage, review, com
         disabled={busy}
         onClick={() => open(p.id)}
       >
-        <span className="doc-symbol"><FileText /></span>
+        {compact ? <span className="doc-symbol"><FileText /></span> :
+          <MiniPage key={p.id + ':' + p.version} project={p} />}
         <span className="library-name"><b>{p.title}</b>
-          <small>{p.sample && p.version === 1 ? 'Sample résumé' : p.role && p.role !== p.title ? p.role : p.version ? 'Version ' + p.version : 'Résumé'}</small>
+          <small>{p.jobCopy && <span className="job-label">Job copy</span>}{p.sample && p.version === 1 ? 'Sample résumé' : p.role && p.role !== p.title ? p.role : p.version === 1 ? 'First draft' : 'Saved résumé'}</small>
         </span>
         {!compact && p.chats !== undefined && <span className="library-chats">{p.chats} {p.chats === 1 ? 'chat' : 'chats'}</span>}
         {p.updated && <time dateTime={new Date(p.updated).toISOString()}>{when(p.updated)}</time>}

@@ -1,3 +1,4 @@
+import { shortcutKey } from './validation.ts'
 import { useState, useRef, useEffect } from 'react'
 import { GripVertical, FileJson2, WrapText } from 'lucide-react'
 import { changedLines, wordChanges, type TextPart } from './comparison.ts'
@@ -80,7 +81,7 @@ export function Source({
     <div className="source">
       <div>
         <FileJson2 /> <span tabIndex={-1} ref={heading}>Advanced editor · JSON</span><span className="grow" />
-        <span className="source-shortcut">Ctrl + S to save</span>
+        <span className="source-shortcut">{shortcutKey} + S to save</span>
         <button
           type="button"
           aria-label="Wrap lines"

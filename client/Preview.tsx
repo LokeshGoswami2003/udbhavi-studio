@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { PaperSkeleton } from './DocumentProof.tsx'
+import { textTargets, type Target } from './pdfText.ts'
 import { loadPdf, renderPreview } from './io.ts'
 import { maxDocumentPages, type Resume, type Layout } from '../shared/resume.ts'
 import { maxSelectionLength } from '../shared/chat.ts'
@@ -11,7 +13,7 @@ import {
   ChevronDown,
   SlidersHorizontal,
   FileCheck2,
-  LoaderCircle,
+  X,
   MoveHorizontal,
   Scan,
   ChevronUp,
@@ -26,10 +28,14 @@ type Props = {
   expand: () => void
   template: () => void
   design?: () => void
+  capture?: (canvas: HTMLCanvasElement) => void
+  designVisible: (visible: boolean) => void
   spacing: () => void
   inspect: () => void
   ready: (pdf: Blob | null, pages: number, layout?: Layout) => void
   quote: (text: string) => void
+  shorten?: (text: string) => void
+  edit?: (target: Target) => void
   comparison?: { original: boolean; toggle: () => void; saved: Resume }
 }
 type Mode = 'page' | 'width' | number
@@ -41,10 +47,14 @@ export function Preview({
   expand,
   template,
   design,
+  designVisible,
+  capture,
   spacing,
   ready,
   inspect,
   quote,
+  edit,
+  shorten,
   comparison,
 }: Props) {
   const pageWidth = resume.paperSize === 'Letter' ? 612 : 595.28
@@ -52,15 +62,39 @@ export function Preview({
   const zoomUnit = pageWidth / 75
   const area = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ w: 0, h: 0 })
-  const [zoom, setZoom] = useState<Mode>('page')
+  const [zoom, setZoom] = useState<Mode>(() => {
+    const saved = localStorage.getItem('studio:zoom')
+    return saved === 'width' ? 'width' : Number(saved) >= 25 && Number(saved) <= 200 ? Number(saved) : 'page'
+  })
+  useEffect(() => { localStorage.setItem('studio:zoom', String(zoom)) }, [zoom])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [pages, setPages] = useState<HTMLElement[]>([])
   // Preview is keyed by project. Keep at most two one-page proofs in this
   // component, never in storage or a shared cache. Each canvas is ~16 MB.
+  const capturePage = useRef(capture)
+  useLayoutEffect(() => { capturePage.current = capture }, [capture])
   const recent = useRef<Proof[]>([])
   const [num, setNum] = useState(1)
   const [selected, select] = useState('')
+  const [clicked, setClicked] = useState<Target>()
+  const targets = useRef(new WeakMap<Element, Target>())
+  const [dockBelow, setDockBelow] = useState(false)
+  function dismiss() {
+    setClicked(undefined)
+    select('')
+    window.getSelection()?.removeAllRanges()
+  }
+  const text = clicked?.text ?? selected
+  const currentTarget = clicked ?? (selected ? textTargets(resume)(selected) : undefined)
+  function act(fn: (text: string) => void) {
+    fn(text)
+    dismiss()
+  }
+  function placeBar(top: number) {
+    const bounds = area.current?.getBoundingClientRect()
+    setDockBelow(!!bounds && top < bounds.top + bounds.height / 2)
+  }
   const [report, reportLayout] = useState<Layout>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
@@ -72,7 +106,12 @@ export function Preview({
         selection.focusNode &&
         area.current.contains(selection.focusNode)
       ) {
-        select(selection.toString().trim())
+        const value = selection.toString().trim()
+        if (value && selection.rangeCount) {
+          setClicked(undefined)
+          placeBar(selection.getRangeAt(0).getBoundingClientRect().top)
+        }
+        select(value)
       } else {
         select('')
       }
@@ -81,7 +120,14 @@ export function Preview({
     return () => document.removeEventListener('selectionchange', capture)
   }, [])
   const saved = comparison?.saved
+  const revealed = useRef<HTMLElement[] | null>(null)
+  const canShow = size.w > 0 && size.h > 0
+  const canInteract = !!edit
   useEffect(() => {
+    if (busy || !canShow) return
+    const find = textTargets(resume)
+    const original = saved && textTargets(saved)
+    targets.current = new WeakMap()
     // The overlay is a review aid only. Keep both the canvas and exported bytes unchanged.
     const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
     const baseline = saved ? normalize(JSON.stringify(saved)) : ''
@@ -89,17 +135,31 @@ export function Preview({
     for (const sheet of pages) {
       for (const node of sheet.querySelectorAll('.selectable span')) {
         const text = normalize(node.textContent ?? '')
+        const row = find(node.textContent ?? '')
+        const prior = row && original?.(row.text)
+        const moved = prior && (prior.path !== row?.path || prior.line !== row?.line)
+        if (row && canInteract) targets.current.set(node, row)
+        node.classList.toggle('editable-text', !!row && canInteract)
         node.classList.toggle(
           'modified',
           !!baseline &&
             text.length >= 6 &&
             candidate.includes(text) &&
-            !baseline.includes(text) &&
+            (!baseline.includes(text) || !!moved) &&
             !/^(summary|experience|education|projects|skills|awardscertifications)$/.test(text),
         )
       }
     }
-  }, [pages, saved, resume])
+    if (saved && resume !== saved && revealed.current !== pages) {
+      const mark = area.current?.querySelector('.modified')
+      if (mark && area.current?.clientHeight) {
+        revealed.current = pages
+        const page = pages.findIndex(sheet => sheet.contains(mark))
+        if (zoom === 'page' && page >= 0) jump(page + 1)
+        else mark.scrollIntoView({ block: 'center', inline: 'nearest' })
+      }
+    }
+  }, [pages, saved, resume, busy, canShow, canInteract, zoom])
   const gap = size.h < 700 ? 12 : 18
   const width = Math.max(
     1,
@@ -132,6 +192,7 @@ export function Preview({
   useEffect(() => {
     const el = area.current!
     const observer = new ResizeObserver(() => {
+      designVisible(el.clientWidth > 690)
       if (el.clientWidth) resize({ w: el.clientWidth, h: el.clientHeight })
     })
     observer.observe(el)
@@ -161,12 +222,15 @@ export function Preview({
   }, [scale])
   useLayoutEffect(() => {
     select('')
+    setClicked(undefined)
     setError('')
     const key = JSON.stringify(resume)
     function show(proof: Proof) {
       const { sheets, layout, blob } = proof
       recent.current =
         sheets.length === 1 ? [proof, ...recent.current.filter((p) => p.key !== key).slice(0, 1)] : []
+      const first = sheets[0]?.querySelector('canvas')
+      if (first) capturePage.current?.(first)
       setPages(sheets)
       reportLayout(layout)
       setBusy(false)
@@ -251,7 +315,7 @@ export function Preview({
       <div className="toolbar">
         {design && (
           <button className="design-action" disabled={busy} title="Preview a new layout with the same words" onClick={design}>
-            <PanelsTopLeft /> Try a new layout
+            <PanelsTopLeft /> Restyle page
           </button>
         )}
         <button className="template" onClick={template} title="Choose template">
@@ -344,33 +408,21 @@ export function Preview({
           {expanded ? <Minimize /> : <Maximize />}
         </button>
       </div>
-      {selected && selected.length <= maxSelectionLength && !busy && (
-        <div
-          className="pdf-selection-bar"
-          role="toolbar"
-          aria-label="Selected PDF actions"
-          onPointerDown={(e) => e.preventDefault()}
-        >
-          <button
-            type="button"
-            className="primary-pill"
-            onClick={() => {
-              quote(selected)
-              select('')
-              window.getSelection()?.removeAllRanges()
-            }}
-          >
-            <MessageSquarePlus size={14} /> Ask in chat
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              select('')
-              window.getSelection()?.removeAllRanges()
-            }}
-          >
-            Dismiss
-          </button>
+      {text && !busy && (text.length <= maxSelectionLength || currentTarget) && (
+        <div className={'pdf-selection-bar' + (dockBelow ? ' dock-bottom' : '')}
+          role="group" aria-label="Selected PDF actions"
+          onPointerDown={e => e.preventDefault()}>
+          {!currentTarget?.heading && text.length <= maxSelectionLength && <>
+            <button type="button" className="primary-pill" onClick={() => act(quote)}>
+              {clicked && shorten ? 'Improve' : 'Ask in chat'}
+            </button>
+            {shorten && <button type="button" onClick={() => act(shorten)}>Shorten</button>}
+          </>}
+          {currentTarget && edit && <button type="button" onClick={() => {
+            edit(currentTarget)
+            dismiss()
+          }}>{currentTarget.heading ? 'Edit section' : 'Edit'}</button>}
+          <button type="button" aria-label="Dismiss" onClick={dismiss}><X size={15} /></button>
         </div>
       )}
       <div
@@ -394,8 +446,16 @@ export function Preview({
         onTouchCancel={() => {
           pinch.current = undefined
         }}
-        onPointerDown={() => select('')}
+        onPointerDown={() => { select(''); setClicked(undefined) }}
+        onClick={event => {
+          if (busy || !edit || window.getSelection()?.toString().trim()) return
+          const target = targets.current.get(event.target as Element)
+          if (!target) return
+          placeBar(event.clientY)
+          setClicked(target)
+        }}
         onKeyDown={(e) => {
+          if (e.key === 'Escape' && text) { e.stopPropagation(); dismiss(); return }
           if (zoom === 'page' && ['PageUp', 'PageDown'].includes(e.key)) {
             e.preventDefault()
             jump(Math.min(pages.length, Math.max(1, num + (e.key === 'PageDown' ? 1 : -1))))
@@ -442,7 +502,7 @@ export function Preview({
           ))}
           {!pages.length && !error && (
             <div className="paper loading">
-              <LoaderCircle className="spin" />
+              <PaperSkeleton />
             </div>
           )}
         </div>

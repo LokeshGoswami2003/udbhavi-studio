@@ -3,6 +3,15 @@ import { ChevronLeft, ChevronRight, LoaderCircle, ZoomIn, ZoomOut } from 'lucide
 import { schema, type Layout, type Resume } from '../shared/resume.ts'
 import { loadPdf, renderPreview } from './io.ts'
 
+export function PaperSkeleton() {
+  return <div className="paper-skeleton" aria-hidden="true">
+    <b /><i />
+    {[3, 6, 4].map(count => <div key={count}>
+      <b />{Array.from({length: count}, (_, i) => <i key={i} />)}
+    </div>)}
+  </div>
+}
+
 type Proof = { canvas: HTMLCanvasElement; layout: Layout; template: Resume['template']; page: number }
 
 // Both template selection and the pre-save review use the same PDF endpoint

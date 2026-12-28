@@ -202,6 +202,8 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       visualReview: bedrock && process.env.KIMI_VISUAL_REVIEW !== 'false',
       projects: store.db
         .prepare(`SELECT id,title,updated,json_extract(body,'$.version') AS version,
+          CASE WHEN json_extract(body,'$.resume.structure') IS NULL THEN json_extract(body,'$.resume.template') END AS template,
+          json_extract(body,'$.jobCopy') AS jobCopy,
           json_extract(body,'$.resume.role') AS role, json_array_length(body,'$.threads') AS chats,
           (SELECT json_extract(t.value,'$.id') FROM json_each(body,'$.threads') t
             WHERE EXISTS (SELECT 1 FROM json_each(t.value,'$.messages') m
@@ -210,7 +212,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             LIMIT 1) AS reviewThread,
           EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé') AS sample
           FROM projects WHERE owner=? ORDER BY updated DESC, rowid DESC`)
-        .all(owner),
+        .all(owner).map(({jobCopy, ...row}) => jobCopy ? { ...row, jobCopy: true } : row),
     }
   }
   api.get('/session', (_, res) => res.json(sessionFor(res.locals.owner)))

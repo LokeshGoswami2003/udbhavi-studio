@@ -1,6 +1,8 @@
 import { labels, lists, sectionName, type Resume } from '../shared/resume.ts'
 import type { z } from 'zod'
 
+export const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+
 const fields: Record<string,string> = {
   title:'Title', subtitle:'Organization and location', dates:'Dates', details:'Details',
   link:'Reference link', extraLinks:'Additional links', credentialLinks:'Certificate links',
@@ -28,15 +30,19 @@ export function fieldIssue(r: Resume, issue: z.core.$ZodIssue) {
   return { label, path, reason }
 }
 
-export function focusField(path: string) {
+export function focusField(path: string, selected?: string) {
   requestAnimationFrame(() => {
     const root = document.querySelector('dialog[open] .fields') ?? document.querySelector('.edit-scroll .fields')
     const target = root?.querySelector<HTMLElement>('[data-field="' + CSS.escape(path) + '"]')
     if (!target) return
     const details = target.closest('details')
     if (details) details.open = true
-    const input = target.matches('section') ? target.querySelector('summary') : target
+    const input = target.matches('section') ? target.querySelector<HTMLElement>('summary, input, button') : target
     input?.focus({preventScroll:true})
+    if (selected && (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement)) {
+      const index = input.value.indexOf(selected)
+      if (index >= 0) input.setSelectionRange(index, index + selected.length)
+    }
     input?.scrollIntoView({ block:'center' })
   })
 }

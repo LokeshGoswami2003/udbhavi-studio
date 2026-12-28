@@ -8,8 +8,8 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 
 async function openAdvancedEditor(page: Page) {
-  await page.getByTitle('Résumé menu', { exact: true }).click()
-  const menu = page.getByRole('dialog', { name: 'Your résumés' })
+  await page.getByTitle('Résumé actions', { exact: true }).click()
+  const menu = page.getByRole('dialog', { name: 'Manage résumé' })
   const edit = menu.getByRole('button', { name: 'Edit résumé data (JSON)' })
   await expect(edit).toBeHidden()
   await menu.getByText('Advanced', { exact: true }).click()
@@ -37,15 +37,15 @@ test.afterAll(() => {
 })
 
 test('the résumé menu keeps backups and the advanced editor off the main tabs', async ({ page }, info) => {
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const menu = page.getByTitle('Résumé menu', { exact: true })
   const dialog = page.getByRole('dialog')
   await page.goto(url)
   await expect(page.locator('.file-hint')).toContainText('PDF, Word, text or a Studio backup')
   await expect(page.locator('body')).not.toContainText(/JSON|Bedrock|K3\.1/)
   await button('Explore sample').click()
-  await expect(page.getByRole('navigation').getByRole('button', { pressed: true })).toHaveText('Chat')
-  await expect(page.getByRole('navigation').getByRole('button').filter({ hasText: /\S/ })).toHaveText(['Chat', 'Edit'])
+  await expect(page.getByRole('navigation').getByRole('tab', { selected: true })).toHaveText('Chat')
+  await expect(page.getByRole('navigation').getByRole('tab')).toHaveText(['Chat', 'Edit'])
   await expect(page.getByRole('button', { name: 'Source' })).toHaveCount(0)
   await button('Discard').click()
   await expect(button('Auto-save')).toBeVisible()
@@ -54,12 +54,19 @@ test('the résumé menu keeps backups and the advanced editor off the main tabs'
   await page.reload()
   await expect(button('Ask first')).toBeVisible()
   await menu.click()
+  await expect(dialog.getByRole('searchbox')).toBeFocused()
+  await expect(dialog.getByText('Advanced')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await button('Résumé actions').click()
   await expect(dialog.getByText('Advanced', { exact: true })).toBeVisible()
   await expect(dialog.getByText(/JSON/)).toBeHidden()
   await page.screenshot({ path: info.outputPath('resume-menu.png') })
+  await button('Close').click()
+  await button('Export').click()
   const word = page.waitForEvent('download')
   await button('Download as Word').click()
   expect((await word).suggestedFilename()).toMatch(/\.docx$/)
+  await button('Export').click()
   const backup = page.waitForEvent('download')
   await button('Download a backup').click()
   const file = await backup
@@ -68,7 +75,7 @@ test('the résumé menu keeps backups and the advanced editor off the main tabs'
   const saved = JSON.parse(buffer.toString())
   expect(saved.name).toBe('Maya Chen')
   expect(saved.threads).toBeUndefined()
-  await button('Close').click()
+  await expect(dialog).toHaveCount(0)
 
   await page.setViewportSize({ width: 360, height: 740 })
   await button('Preview').click()
@@ -96,7 +103,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
   })
   await page.goto(url)
   await page.getByRole('button', { name: 'Explore sample' }).click()
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 })
   await page.screenshot({ path: info.outputPath('studio.png') })
   await expect(page.locator('canvas')).toHaveCount(1)
@@ -107,6 +114,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
   await page.reload()
   await expect(page.getByText('Applied', { exact: true })).toBeVisible()
   const wait = page.waitForEvent('download')
+  await button('Export').click()
   await button('Export PDF').click()
   const download = await wait
   const data = await readFile(await download.path())
@@ -120,7 +128,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
   await button('Cancel').click()
   await page.getByTitle('New chat').click()
   await button('Chat tools').click()
-  await button('Check layout').click()
+  await button('Check spacing & fit').click()
   await expect(page.getByText(/fits on one A4 page/)).toBeVisible()
   await page.getByLabel('Message', { exact: true }).fill('Set title to Lead Designer')
   await page.getByTitle('Send message').click()
@@ -153,7 +161,7 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(url)
   await page.getByRole('button', { name: 'Explore sample' }).click()
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(button('Apply change')).toBeVisible()
   await page.screenshot({ path: info.outputPath('phone.png') })
   await button('Preview').click()
@@ -182,7 +190,7 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
 test('signup keeps the guest project and DOCX can be reviewed before saving', async ({ page }) => {
   await page.goto(url)
   await page.getByRole('button', { name: 'Explore sample' }).click()
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Account').click()
   await button('Create account').click()
   await page.getByLabel('Display name').fill('Example')
@@ -225,7 +233,7 @@ test('onboarding, role-specific recommendations, guided missing answers and layo
   page,
 }, info) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(button('Explore sample')).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: info.outputPath('welcome.png') })
@@ -316,7 +324,7 @@ test('desktop fit, selection, resizable split, multi-step preview, exact export 
   })
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   const pdf = page.locator('.paper-area')
   const fits = () =>
@@ -385,6 +393,7 @@ test('desktop fit, selection, resizable split, multi-step preview, exact export 
   await expect(page.locator('.patch')).not.toContainText('{"name"')
   await expect(button('Apply change')).toHaveCount(1)
   const downloaded = page.waitForEvent('download')
+  await button('Export').click()
   await button('Export revised PDF').click()
   const file = await downloaded
   expect((await readFile(await file.path())).equals(rendered)).toBe(true)
@@ -399,7 +408,7 @@ test('manage chats on mobile, return to the last conversation and keep the saved
 }, info) => {
   await page.setViewportSize({ width: 360, height: 740 })
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const dialog = page.getByRole('dialog')
   const input = page.getByLabel('Message', { exact: true })
   await button('Explore sample').click()
@@ -449,7 +458,7 @@ test('manage chats on mobile, return to the last conversation and keep the saved
 test('reverting changes clears dirty state and a mobile error leaves navigation usable', async ({
   page,
 }, info) => {
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await page.goto(url)
   await button('Explore sample').click()
   await openAdvancedEditor(page)
@@ -465,7 +474,7 @@ test('reverting changes clears dirty state and a mobile error leaves navigation 
   await expect(button('Save changes')).toBeDisabled()
   await page.setViewportSize({ width: 360, height: 740 })
   await button('Edit').click()
-  await expect(button('Edit')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('Edit')).toHaveAttribute('aria-selected', 'true')
   const summary = page.getByRole('textbox', { name: 'Summary', exact: true })
   await expect(summary).toHaveCSS('font-size', '16px')
   await summary.fill('A different summary.')
@@ -481,12 +490,12 @@ test('reverting changes clears dirty state and a mobile error leaves navigation 
   await summary.fill(original.summary)
   await expect(button('Save changes')).toBeDisabled()
   await button('Chat').click()
-  await expect(button('Chat')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('Chat')).toHaveAttribute('aria-selected', 'true')
 })
 
 test('source validates before save and long résumés navigate within the viewer', async ({ page }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
   await expect(page.getByText('Discarded', { exact: true })).toBeVisible()
@@ -496,7 +505,7 @@ test('source validates before save and long résumés navigate within the viewer
   await source.fill('{')
   await expect(page.getByRole('alert')).toContainText('last valid PDF')
   await expect(button('Save changes')).toBeDisabled()
-  await expect(button('Export PDF')).toBeDisabled()
+  await expect(button('Export')).toBeDisabled()
   base.name = 'Taylor Example'
   base.experience = Array.from({ length: 12 }, (_, i) => ({
     ...base.experience[i % 3],
@@ -572,7 +581,7 @@ test('the selected design and draft survive signup, provider retry, review and r
     })
   })
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await page.getByRole('button', { name: /Browse templates/ }).click()
   await page.getByRole('button', { name: /^Blueprint ·/ }).click()
   await button('Continue').click()
@@ -621,7 +630,7 @@ test('direct chat updates the PDF, survives reload, undoes and saves formatting'
   page,
 }, info) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
   await expect(button('Auto-save')).toBeEnabled()
@@ -676,7 +685,7 @@ test('a thin résumé can add evidence and edit a long line without changing oth
   page,
 }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const line =
     'Reviewed service logs and deployment histories with operators at two city yards and traced unavailable departures to stale schedules in the dispatch interface, then documented a recovery procedure for support.'
   const resume = {
@@ -718,7 +727,7 @@ test('a thin résumé can add evidence and edit a long line without changing oth
 
 test('custom sections survive direct edits, formatting and reload', async ({ page }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
   const input = page.getByLabel('Message', { exact: true })
@@ -743,7 +752,7 @@ test('custom sections survive direct edits, formatting and reload', async ({ pag
 
 test('chat builds a project, reviews the answer and remembers a skipped question', async ({ page }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const question = page.getByRole('region', { name: 'Current coaching question' })
   const answer = async (text: string) => {
     await page.getByLabel('Message', { exact: true }).fill(text)
@@ -780,7 +789,7 @@ test('chat builds a project, reviews the answer and remembers a skipped question
 test('mobile coaching handles uncertainty, a correction and a typed save', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 720 })
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const input = page.getByLabel('Message', { exact: true })
   const say = async (text: string) => {
     await input.fill(text)
@@ -794,7 +803,7 @@ test('mobile coaching handles uncertainty, a correction and a typed save', async
   await button('Start with chat').click()
   await expect(question).toContainText('one project')
   await expect(question.getByRole('button')).toHaveCount(2)
-  await expect(button('Check layout')).toHaveCount(0)
+  await expect(button('Check spacing & fit')).toHaveCount(0)
   await button('Chat tools').click()
   await expect(button('Pause')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -828,9 +837,9 @@ test('editing and formatting use saved text, resync the advanced editor and prot
   page,
 }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
-  await expect(button('Export revised PDF')).toBeVisible()
+  await expect(button('Export')).toHaveAttribute('data-preview', 'proposal')
   await button('Compare').click()
   await expect(page.locator('.patch .old')).toContainText('experience working')
   await expect(page.locator('.patch .old del').filter({ hasText: 'working on' })).toHaveText(
@@ -846,8 +855,8 @@ test('editing and formatting use saved text, resync the advanced editor and prot
   await expect(source).toHaveValue(/experience working/)
   await button('Résumé formatting').click()
   await page.getByLabel('Paper size').selectOption('Letter')
-  page.once('dialog', (d) => void d.dismiss())
   await page.keyboard.press('Escape')
+  await button('Keep editing').click()
   await expect(page.getByLabel('Paper size')).toHaveValue('Letter')
   await button('Save formatting').click()
   await expect(source).toHaveValue(/"paperSize": "Letter"/)
@@ -863,7 +872,7 @@ test('sign out returns to welcome, signing in keeps guest work, deletion require
   page,
 }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const email = 'example-life@example.org',
     password = 'fictional password 345'
   await button('Explore sample').click()
@@ -905,7 +914,7 @@ test('sign out returns to welcome, signing in keeps guest work, deletion require
 })
 test('a stale save offers both a local copy and the latest saved version', async ({ page }) => {
   await page.goto(url)
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Edit').click()
   const field = page.getByLabel('Name', { exact: true })
@@ -925,8 +934,8 @@ test('a stale save offers both a local copy and the latest saved version', async
   const downloading = page.waitForEvent('download')
   await button('Download my edits').click()
   expect(JSON.parse(await readFile(await (await downloading).path(), 'utf8')).name).toBe('Local draft')
-  page.once('dialog', (d) => void d.accept())
   await button('Load latest').click()
+  await button('Discard changes').click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await button('Edit').click()
   await expect(field).toHaveValue('Other tab')
