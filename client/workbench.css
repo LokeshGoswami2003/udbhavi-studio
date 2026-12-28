@@ -378,16 +378,16 @@ nav .icon,
 }
 .jump-latest {
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(100% + 5px);
+  right: 16px;
+  bottom: calc(100% + 8px);
+  z-index: 4;
   border-radius: 50%;
   border: 1px solid var(--border);
   width: 36px;
   height: 36px;
   color: var(--deep);
   background: white;
-  box-shadow: 0 2px 9px #123e321c;
+  box-shadow: 0 3px 12px #123e3222;
 }
 .bubble blockquote {
   margin: 7px 0 0;
@@ -524,11 +524,22 @@ nav .icon,
   overscroll-behavior: contain;
 }
 .history-item {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
 }
 .history-item .grow {
-  min-width: min(100%, 150px);
+  min-width: 0;
+  overflow: hidden;
+}
+.history-item .grow b {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.history-item .row {
+  flex-shrink: 0;
 }
 .version-compare {
   display: grid;

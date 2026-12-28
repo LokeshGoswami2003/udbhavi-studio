@@ -47,6 +47,7 @@ type Job = {
 let worker: Worker | undefined
 let current: Job | undefined
 let timer: NodeJS.Timeout | undefined
+let timedOut = false
 const waiting: Job[] = []
 function finish(error?: Error, result?: Result) {
   clearTimeout(timer)
@@ -62,6 +63,7 @@ function drain() {
   current = waiting.shift()
   if (!current) return
   current.timing?.dispatch()
+  timedOut = false
   if (!worker) {
     const renderer = new Worker(new URL('./renderWorker.ts', import.meta.url))
     worker = renderer
@@ -69,7 +71,14 @@ function drain() {
       if (renderer !== worker) return
       worker = undefined
       void renderer.terminate()
-      finish(new Problem(503, 'PDF generation was interrupted. Try a shorter document.'))
+      finish(
+        new Problem(
+          503,
+          timedOut
+            ? 'The PDF preview took too long. Please try again.'
+            : 'PDF generation was interrupted. Please try again.',
+        ),
+      )
     }
     renderer.on('error', lost)
     renderer.on('exit', lost)
@@ -87,8 +96,9 @@ function drain() {
   const active = worker
   active.ref()
   timer = setTimeout(() => {
+    timedOut = true
     void active.terminate()
-  }, 15000)
+  }, 25000)
   active.postMessage({ resume: current.resume, visualReview: current.visualReview })
 }
 export function compose(resume: Resume, signal?: AbortSignal, visualReview = false): Promise<Result> {

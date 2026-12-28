@@ -52,8 +52,7 @@ import {
   ArrowDown,
   ChevronUp,
 } from 'lucide-react'
-import {
-  unansweredRequest,
+import { demoEdit, unansweredRequest,
   customKeys,
   withCredentials,
   certificateLines,
@@ -726,6 +725,7 @@ type ChatProps = {
   start?: () => void
   firstMessage?: string
   originalLink?: () => void
+  sampleKimi?: boolean
   signIn?: () => void
   settings: () => void
   upload: () => void
@@ -764,6 +764,7 @@ export function Chat({
   start,
   firstMessage,
   originalLink,
+  sampleKimi,
   signIn,
   upload,
   action,
@@ -814,7 +815,7 @@ export function Chat({
   function updateScroll() {
     const el = log.current
     if (!el?.clientHeight) return
-    const away = el.scrollHeight - el.clientHeight - el.scrollTop > 36
+    const away = el.scrollHeight - el.clientHeight - el.scrollTop > 90
     readingEarlier.current = away
     setShowLatest(away)
   }
@@ -1123,7 +1124,7 @@ export function Chat({
                 <>
                   <strong>
                     <Mark size={20} />
-                    {m.provider === 'kimi' ? 'Kimi' : 'Udbhavi'}
+                    {m.provider === 'kimi' || (sampleKimi && m.text === demoEdit.text) ? 'Kimi' : 'Udbhavi'}
                   </strong>
                   <p>{m.text}</p>
                   {m.jobEvidence && (

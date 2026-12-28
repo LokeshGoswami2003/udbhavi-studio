@@ -10,6 +10,7 @@ import {
   FolderClosed,
   Plus,
   FileDown,
+  FileCheck2,
   History,
   UserRound,
   ChevronDown,
@@ -1418,6 +1419,7 @@ function App() {
                   editPreferences={() => open('coachingNote')}
                   thread={thread}
                   resume={r}
+                  sampleKimi={!!session.bedrock && !!current.sample}
                   originalLink={project.originalId && session.projects.some(p => p.id === project.originalId) ? () => visit(project.originalId) : undefined}
                   version={project.version}
                   hints={questions(r).filter((q) => !thread.skipped?.includes(q.id))}
@@ -1687,7 +1689,7 @@ function App() {
                     report.pages +
                     ' pages. Two pages can be appropriate for substantial experience.'}
               </p>
-              <button className="quiet" disabled={!pdf} onClick={() => open('ats')}>{pdfCheckTitle}</button>
+              <button className="outline layout-check-btn" disabled={!pdf} onClick={() => open('ats')}><FileCheck2 />{pdfCheckTitle}</button>
               {report.bodyPt && (
                 <small>
                   Body text · {report.bodyPt} pt{' '}

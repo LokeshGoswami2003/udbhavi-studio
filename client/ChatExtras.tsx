@@ -238,6 +238,13 @@ export function UserMessage({ text, onResize }: { text: string; onResize?: () =>
     long && !expanded ? text.split('\n').slice(0, 4).join('\n').slice(0, 180).trimEnd() + '…' : text
   const marker = selectionMarker
   const split = visible.indexOf(marker)
+  const displayLead = (raw: string) =>
+    ({
+      'Shorten this without losing the facts. Show me a preview.': 'Make this shorter.',
+      'Make this stronger without changing the facts. Show me a preview.': 'Make this stronger.',
+      'Rewrite this in plain language. Keep the facts the same. Show me a preview.':
+        'Rewrite this in plain language.',
+    })[raw.trim()] ?? raw
   return (
     <div className="bubble" ref={bubble} tabIndex={expanded ? -1 : undefined}>
       <div id={id}>
@@ -245,7 +252,7 @@ export function UserMessage({ text, onResize }: { text: string; onResize?: () =>
           visible
         ) : (
           <>
-            {visible.slice(0, split)}
+            {displayLead(visible.slice(0, split))}
             <blockquote aria-label="Selected PDF text">
               {visible.slice(split + marker.length)}
             </blockquote>

@@ -12,6 +12,63 @@ test('one explicit decision maps to the current preview, questions and compound 
   for (const s of ['No, keep the original', 'Don’t save this', 'Keep the original']) assert.equal(reviewDecision(s),false)
   for (const s of ['yes', 'should I use that?', 'use that but remove the dates']) assert.equal(reviewDecision(s),undefined)
   assert.ok(requestsDesign('The page looks empty. Can you make it look better? Keep every word exactly as it is.'))
+  assert.ok(requestsDesign('Make it look way better and cleaner'))
+  assert.ok(requestsDesign('clean up the look'))
+  assert.equal(requestsDesign('Make my summary sound cleaner and add Python'), false)
+})
+
+test('casual rough notes accept natural skill word forms and equivalent written counts in one call', async () => {
+  const notes =
+    'i am alex patel, looking for a customer success manager job. worked at Harborview Goods from 2021 to now as store manager. handled daily customer escalations and trained five new hires on the checkout and returns system. kept customer satisfaction at 94% on store surveys. before that i was shift lead at Pinecrest Market (2018-2021) where i scheduled 8 staff and cut weekly food waste by 15%. i know excel, google sheets, and our store pos system. alex.patel.demo@example.com | Austin, TX'
+  const response = {
+    text: 'Can you describe one customer escalation you handled and the outcome?',
+    resume: {
+      name: 'Alex Patel',
+      role: 'Customer Success Manager',
+      contact: 'alex.patel.demo@example.com | Austin, TX',
+      summary:
+        'Retail store manager pursuing customer success, maintaining 94% customer satisfaction and cutting weekly food waste by 15%.',
+      experience: [
+        {
+          title: 'Store Manager',
+          subtitle: 'Harborview Goods',
+          dates: '2021–Present',
+          details:
+            'Handled daily customer escalations while maintaining 94% satisfaction on store surveys.\nTrained five new hires on checkout and returns system.',
+        },
+        {
+          title: 'Shift Lead',
+          subtitle: 'Pinecrest Market',
+          dates: '2018–2021',
+          details: 'Created staff schedules for an eight-person team.\nReduced weekly food waste by 15%.',
+        },
+      ],
+      projects: [],
+      education: [],
+      skills:
+        'Customer Operations: Customer escalations, customer satisfaction surveys, new-hire training\nTeam Operations: Staff scheduling\nTools: Excel, Google Sheets, store POS system',
+      credentials: '',
+    },
+    design: {
+      structure: { header: 'Open', sections: 'Stacked', entries: 'Inline' },
+      order: ['experience', 'skills', 'summary'],
+      typeface: 'Humanist',
+      headings: 'Rule',
+      alignment: 'Left',
+      accent: 'Teal',
+    },
+  }
+  let calls = 0
+  const result = await draftResume(
+    { mode: 'draft', text: notes, resume: blank(), composeLayout: true },
+    () => calls++,
+    async () => JSON.stringify(response),
+  )
+  assert.equal(calls, 1)
+  assert.equal(sectionOrder(result.resume)[0], 'summary')
+  assert.match(result.resume.skills, /new-hire training/i)
+  assert.match(result.resume.skills, /Staff scheduling/i)
+  assert.doesNotMatch(result.text, /Compare these figures|\(8\)|couldn’t verify/i)
 })
 
 test('job routes respect attachment, reset, explicit advice and pasted commands', () => {

@@ -470,18 +470,43 @@ export function writingAdvice(r: Resume) {
 }
 
 const countWords = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ')
+const peopleNouns = new Set(['staff', 'team', 'person', 'people', 'member', 'members', 'employee', 'employees', 'hire', 'hires', 'worker', 'workers'])
+const verbStem = (w: string) =>
+  w.replace(/(?:ing|ed|es|s)$/, '').replace(/e$/, '')
 
 function coverage(input: DraftInput, candidate: Candidate) {
   const stats = contentStats(candidate.resume)
   const all = evidence(input.text)
   const saved = evidence(stats.text + ' ' + candidate.resume.contact)
   // For the omission check only, "trained four colleagues" retains "trained
-  // 4 colleagues". Require both neighboring words so a different count or
-  // unrelated phrase cannot suppress the reminder.
+  // 4 colleagues" and "scheduled 8 staff" retains "schedules for an
+  // eight-person team" / "scheduled eight staff members" without hiding a
+  // changed count, verb, or unrelated group.
   if (input.mode === 'draft') {
-    const prose = ' ' + stats.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ' ') + ' '
+    const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ' ').replace(/\s+/g, ' ').trim()
+    const prose = ' ' + normalize(stats.text) + ' '
+    const linesOut = stats.text.split(/[\n.!?]+/).map(normalize).filter(Boolean)
     for (const [, left, n, right] of input.text.toLowerCase().matchAll(/\b([a-z]+) (\d|1[0-2]) ([a-z]+)\b/g)) {
-      if (!saved.has(n) && prose.includes(' ' + left + ' ' + countWords[Number(n)] + ' ' + right + ' '))
+      const word = countWords[Number(n)]
+      if (!word || saved.has(n)) continue
+      if (prose.includes(' ' + left + ' ' + word + ' ' + right + ' ')) {
+        saved.add(n)
+        continue
+      }
+      const leftRoot = verbStem(left)
+      const rightIsPeople = peopleNouns.has(right)
+      if (
+        leftRoot.length >= 4 &&
+        rightIsPeople &&
+        linesOut.some((line) => {
+          const tokens = line.split(' ')
+          const hasLeft = tokens.some((t) => verbStem(t) === leftRoot)
+          const idx = tokens.indexOf(word)
+          if (!hasLeft || idx < 0) return false
+          const next = tokens[idx + 1]
+          return !!next && peopleNouns.has(next)
+        })
+      )
         saved.add(n)
     }
   }

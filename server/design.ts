@@ -56,8 +56,16 @@ export function requestsDesign(request: string) {
     .replace(/[?.!, ]+(?:please )?(?:keep (?:every word|all (?:the )?(?:words|text|content)) (?:exactly )?(?:as (?:it is|they are)|unchanged|the same)|without changing (?:any |the )?(?:words|wording|content|text))[.!? ]*$/i, '')
   // Style adjectives are preferences for Kimi, never a fixed preset. Keep
   // compound content requests on the normal editing path.
-  const styled = /^(?:(?:give|show) (?:me|it|my (?:résumé|resume|cv)) |(?:choose|pick|design|create|try) )(?:a |an |the )?(?:(?:more|clean|cleaner|professional|simple|modern|minimal(?:ist)?|elegant|classic|polished|compact|bold|traditional|understated|creative|formal|contemporary|subtle|fresh|new|and|,)[, ]+){1,5}(?:layout|look|design|style)(?: for (?:me|my (?:résumé|resume|cv)))?[.!? ]*$/iu
-  if (styled.test(q) || /^make (?:it|my (?:résumé|resume|cv)) look (?:more )?(?:modern|polished|formal|elegant|professional|understated)[.!? ]*$/iu.test(q))
+  const styleWord = '(?:more|way|much|a lot|a bit|slightly|really|clean|cleaner|cleanest|nice|nicer|better|sharp|sharper|crisp|crisper|fresh|fresher|neat|neater|sleek|sleeker|prettier|professional|simple|simpler|modern|minimal(?:ist)?|elegant|classic|polished|compact|bold|traditional|understated|creative|formal|contemporary|subtle|new|and|,)'
+  const styled = new RegExp(
+    `^(?:(?:give|show) (?:me|it|my (?:résumé|resume|cv)) |(?:choose|pick|design|create|try) )(?:a |an |the )?(?:${styleWord}[, ]+){1,6}(?:layout|look|design|style|feel)(?: for (?:me|my (?:résumé|resume|cv)))?[.!? ]*$`,
+    'iu',
+  )
+  const makeLook = new RegExp(
+    `^(?:make|clean up) (?:it|this|the page|my (?:résumé|resume|cv))(?: look| feel)? (?:${styleWord}[, ]*){1,6}[.!? ]*$`,
+    'iu',
+  )
+  if (styled.test(q) || (/\b(?:look|feel)\b/i.test(q) && makeLook.test(q)) || /^clean up (?:the |my )?(?:layout|look|design|formatting|page|résumé|resume)[.!? ]*$/iu.test(q))
     return true
   return q === designRequest ||
     /^(?:kimi[, ]+)?(?:please )?(?:(?:redesign|restyle|reformat) (?:my |this |the )?(?:résumé|resume|cv|layout|page)|(?:you )?(?:choose|pick|decide|design|create) (?:the |a |my )?(?:best |new |custom )?(?:layout|design|formatting|look)(?: for (?:me|my (?:résumé|resume|cv)))?|(?:make|give) (?:my (?:résumé|resume|cv)|it) (?:look (?:cleaner|better|more professional)|a new look))(?:[,.; ]+(?:keep (?:every word|(?:all |the |my )?(?:wording|text|content)(?: unchanged)?)|(?:without|no) images|text only))?[.!? ]*$/iu.test(q)

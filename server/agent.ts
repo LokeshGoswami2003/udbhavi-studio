@@ -468,28 +468,56 @@ function quantities(text: string) {
   return counts
 }
 
-function checkTerms(value: string, source: string) {
+function stemWord(word: string) {
+  if (word.length < 4 || /[+#]/.test(word)) return word
+  return word
+    .replace(/(?:ation|ition|ization|isation|ment|ness|ance|ence|ings?|ers?|ors?|ies|ied|ed|es|s)$/, (suffix) =>
+      suffix === 'ies' || suffix === 'ied' ? 'y' : '',
+    )
+    .replace(/(?<=.{3})e$/, '')
+}
+
+function checkTerms(value: string, source: string, allowInflection = false) {
   const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+(?:[+#]+)?/gu) ?? []
   const known = new Set(words(source))
+  const stems = allowInflection ? new Set(words(source).map(stemWord)) : undefined
   const unsupported = words(value.replace(/(?:^|\n)[^:\n]{1,40}:\s+/g, ' ')).filter(
-    (w) => !known.has(w) && !['and', 'with', 'of', 'the', 'in', 'for'].includes(w),
+    (w) =>
+      !known.has(w) &&
+      !(stems && w.length >= 4 && stems.has(stemWord(w))) &&
+      !['and', 'with', 'of', 'the', 'in', 'for'].includes(w),
   )
-  if (unsupported.length) requireRevision('Use only supplied skills, titles and organization names.')
+  if (unsupported.length)
+    requireRevision(
+      'Use only supplied skills, titles and organization names. Unsupported: ' +
+        [...new Set(unsupported)].slice(0, 6).join(', ') +
+        '.',
+    )
 }
 
 const skillLabels =
   /^(?:(?:technical|core|soft|hard|other|programming|development|design|additional|relevant|professional|cloud|data|web|spoken|communication) )?(?:skills|languages|frameworks|libraries|databases|tools|platforms|technologies|infrastructure|methodologies|methods|systems|certifications|concepts|competencies|expertise|analytics|design|research|testing|development|backend|frontend|cloud|other)$/i
 
-function checkSkills(value: string, source: string) {
+function checkSkills(value: string, source: string, allowInflection = false) {
   // Treat language suffixes and dotted names as part of the skill. Knowing C
   // does not imply C++, and "node" plus "js" is not evidence of Node.js.
   const tokens = (s: string) =>
     s.toLowerCase().match(/\.?[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:[+#]+)?/gu) ?? []
   const known = new Set(tokens(source))
+  const stems = allowInflection
+    ? new Set(tokens(source).filter((t) => !/[.+#]/.test(t)).map(stemWord))
+    : undefined
   const body = value.replace(/^(.*?):\s+/gm, (raw, label: string) =>
     skillLabels.test(label.trim()) ? '' : raw,
   )
-  if (tokens(body).some((t) => !known.has(t) && !['and', 'with', 'of', 'the', 'in', 'for'].includes(t)))
+  if (
+    tokens(body).some(
+      (t) =>
+        !known.has(t) &&
+        !(stems && t.length >= 4 && !/[.+#]/.test(t) && stems.has(stemWord(t))) &&
+        !['and', 'with', 'of', 'the', 'in', 'for'].includes(t),
+    )
+  )
     throw new ScopeConflict(
       'Use only supplied skills. Do not treat a question, denial, job requirement or your own suggestion as evidence. Ask for an example with empty edits if needed.',
       'I left your skills unchanged. Which tool have you used, and what did you do with it?',
@@ -1304,10 +1332,20 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
         const parts = line.slice(match?.[0].length ?? 0).split(/[,;·]/).map(s => s.trim()).filter(Boolean)
         const kept = parts.filter(skill => verified('skills', () => {
           checkEvidence(skill, evidence)
-          checkSkills(skill, evidence)
+          checkSkills(skill, evidence, true)
         }))
         if (!kept.length) return []
-        const prefix = label && (skillLabels.test(label) || verified('skills', () => checkTerms(label, evidence)))
+        const prefix =
+          label &&
+          (skillLabels.test(label) ||
+            (() => {
+              try {
+                checkTerms(label, evidence, true)
+                return true
+              } catch {
+                return false
+              }
+            })())
         return [(prefix ? label + ': ' : '') + kept.join(', ')]
       }).join('\n')
       continue

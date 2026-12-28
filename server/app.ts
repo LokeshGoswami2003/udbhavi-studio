@@ -617,7 +617,8 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
                 ? 'Revised experience'
                 : 'Updated ' + labels[msg.change.field].toLowerCase()
           if (msg.coach?.step) reason = 'Reviewed ' + msg.coach.step.label
-          else if (msg.reviewOnly) reason = msg.text.slice(0, 90)
+          else if (msg.designOnly) reason = 'Custom layout'
+          else if (msg.reviewOnly && msg.change.field === 'document') reason = 'Reviewed edit'
         }
         if (
           !bedrock &&
