@@ -1,5 +1,5 @@
 import type { PdfDesign } from '../shared/pdfDesign.ts'
-import { contactItems, normalizeGithubUrl, linkCaption, linkKey } from '../shared/contact.ts'
+import { contactItems, normalizeGithubUrl, linkCaption, linkKey, profileLabel, safeLink } from '../shared/contact.ts'
 import {
   blank,
   sectionName,
@@ -75,20 +75,9 @@ export function heading(label: string) {
   return (Object.keys(headings) as (keyof typeof headings)[]).find((k) => headings[k].test(title))
 }
 
-export function safeLink(s: string) {
-  if (!/^https?:\/\//i.test(s) || s.length > 1200 || /[\s|]/.test(s)) return false
-  try {
-    const url = new URL(s)
-    return !url.username && !url.password
-  } catch {
-    return false
-  }
-}
 export const displayLink = (s: string) => s.replace(/^https?:\/\//i, '').replace(/\/$/, '')
 export const sameLink = (a: string, b: string) => linkKey(a) === linkKey(b)
 const baseLink = (s: string) => linkKey(s.split(/[?#]/, 1)[0])
-const profileLabel =
-  /^(?:github|gitlab|linkedin|portfolio|website|leetcode|behance|dribbble|codechef|hackerrank|kaggle|twitter|web|blog)$/i
 const contact =
   /@|https?:\/\/|(?:www\.|linkedin\.|github\.)|\+?\d(?:[\s().-]*\d){7}|\b[\w-]+\.(?:com|net|org|me|dev|io|co|in)\b/i
 
@@ -315,9 +304,12 @@ function parseEntries(input: ImportLine[], section: (typeof sections)[number], s
         last.extraLinks = [...new Set([...(last.extraLinks ?? []), url])].slice(0, 5)
       continue
     }
+    // Word exports separate the entry title and year with a middle dot.
+    // Keep a year in the title unless it has a clear date separator.
+    const separateYear = /(?:\t|\s·\s+)(?:19|20)\d{2}$/.test(text)
     const { body, dates } =
       !isBullet || education || !last
-        ? dateParts(text, education || /\t(?:19|20)\d{2}$/.test(text))
+        ? dateParts(text, education || separateYear)
         : { body: text, dates: '' }
     if (last && dates && !last.dates && !body) {
       last.dates = dates

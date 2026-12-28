@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, LoaderCircle, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
 import { schema, type Layout, type Resume } from '../shared/resume.ts'
 import { loadPdf, renderPreview } from './io.ts'
 
@@ -158,9 +158,8 @@ export function DraftPreview({ resume }: { resume: Resume }) {
           {large ? <ZoomOut /> : <ZoomIn />}
         </button>
       </div>
-      <div aria-busy={loading} className={'draft-paper' + (large ? ' large' : '')}>
-        {!proof && <LoaderCircle className="spin" />}
-        <div ref={holder} />
+      <div aria-busy={loading || !proof} className={'draft-paper' + (large ? ' large' : '')}>
+        {proof ? <div ref={holder} /> : <div className="draft-placeholder"><PaperSkeleton /></div>}
       </div>
     </>
   )

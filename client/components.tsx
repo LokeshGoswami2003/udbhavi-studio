@@ -1,4 +1,5 @@
 import { ChangeList } from './Workbench.tsx'
+import { pdfCheckTitle } from './PdfCheck.tsx'
 import { fieldIssue } from './validation.ts'
 import { ChatTools, CoachNote } from './Coach.tsx'
 import { SelectedText, UserMessage } from './ChatExtras.tsx'
@@ -273,7 +274,7 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
           <input maxLength={240} {...props} />
         ) : (
           <textarea
-            rows={key === 'summary' ? 5 : 3}
+            rows={key === 'summary' ? 5 : key === 'contact' ? 4 : 3}
             maxLength={key === 'contact' ? 500 : key === 'summary' ? 2500 : 1800}
             {...props}
           />
@@ -1309,7 +1310,7 @@ export function Chat({
                   )
                 ) : null}
                 <button type="button" disabled={busy || !ready} onClick={checkPDF}>
-                  <FileCheck2 size={13} /> Check PDF text
+                  <FileCheck2 size={13} /> {pdfCheckTitle}
                 </button>
                 {hasWork && (
                   <button type="button" disabled={busy} onClick={() => send(readinessRequest)}>
@@ -1432,7 +1433,7 @@ export function Chat({
                   {ai && !reviewing && thread.jobDescription && canPrioritize(resume) && (
                     <button onClick={() => send(priorityRequest)}><AlignLeft /> Put my best points first</button>
                   )}
-                  <button disabled={!ready} onClick={checkPDF}><FileCheck2 /> Check text &amp; order</button>
+                  <button disabled={!ready} onClick={checkPDF}><FileCheck2 /> {pdfCheckTitle}</button>
                   {ai && !reviewing && thread.jobDescription && hasWork && (
                     <button onClick={() => send(summaryPreview)}>
                       <BriefcaseBusiness /> Try a new summary

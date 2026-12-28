@@ -11,6 +11,33 @@ export function contactItems(text: string) {
   return parts.filter((p) => !noisy || !artifact.test(p))
 }
 
+export const profileLabel =
+  /^(?:github|gitlab|linkedin|portfolio|website|leetcode|behance|dribbble|codechef|hackerrank|kaggle|twitter|web|blog)$/i
+
+export function safeLink(s: string) {
+  if (!/^https?:\/\//i.test(s) || s.length > 1200 || /[\s|]/.test(s)) return false
+  try {
+    const url = new URL(s)
+    return !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+// Compare whole URL tokens. A printed project path is not evidence of a
+// shorter profile address, and the path, query and fragment are case sensitive.
+export function hasExactUrl(source: string, url: string) {
+  const target = url.replace(/\/$/, '')
+  return source.split(/[\s|<>"']+/u).some(
+    (token) =>
+      token === url ||
+      token
+        .replace(/^[([«]+/, '')
+        .replace(/[.,;)\]»]+$/, '')
+        .replace(/\/$/, '') === target,
+  )
+}
+
 const bareGithub = /^(?:www\.)?github\.com\/[^\s|<>()[\]"']+$/i
 const inlineBareGithub = /(?<![\w.@/:?=&-])(?:www\.)?github\.com\/[^\s|<>()[\]"']+/gi
 

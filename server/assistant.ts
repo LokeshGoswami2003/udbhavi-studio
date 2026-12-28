@@ -12,7 +12,7 @@ import {
 } from '../shared/templates.ts'
 import { genericOpening } from '../shared/coaching.ts'
 import { Problem } from './store.ts'
-import { documentChange, jsonOutput, type DraftInput } from './agent.ts'
+import { documentChange, importedProfiles, jsonOutput, type DraftInput } from './agent.ts'
 import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock'
 import { defaultProvider } from '@aws-sdk/credential-provider-node'
 import { ToolLoopAgent, stepCountIs, APICallError, streamText } from 'ai'
@@ -431,8 +431,13 @@ export function jobSummaryPrompt(r: Resume, request: string, layout: Layout): Mo
 }
 
 export function draftPrompt(input: DraftInput): ModelInput {
+  const profiles = importedProfiles(input)
   return {
-    system: draftRules + '\n' + (input.composeLayout ? designInstructions : 'Do not return design. Preserve the selected layout.'),
+    system: [
+      draftRules,
+      profiles.length && 'Copy the exact URLs in profileLinks into contact. Other links with the same label may belong to projects or certificates.',
+      input.composeLayout ? designInstructions : 'Do not return design. Preserve the selected layout.',
+    ].filter(Boolean).join('\n'),
     context: {
       mode: input.mode,
       design: input.composeLayout
@@ -441,6 +446,7 @@ export function draftPrompt(input: DraftInput): ModelInput {
       targetRole: input.resume.role || undefined,
       source: input.text,
       links: [...new Set([...(input.links ?? []), ...bareGithubUrls(input.text)])],
+      ...(profiles.length > 0 && { profileLinks: profiles }),
     },
     maxTokens: Math.min(12288, Math.max(4096, Math.ceil(input.text.length / 2) + 1536)),
   }

@@ -105,6 +105,16 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
   const bedrock = process.env.ENABLE_BEDROCK === 'true'
   const activeChats = new Map<string, AbortController>()
   const previews = recentLayouts()
+  // The review comes back from an editable draft. Only credit Kimi for an
+  // opening we actually returned to this owner, without retaining draft text.
+  const recentOpenings = new Set<string>()
+  const openingKey = (owner: string, text: string) => digest(JSON.stringify([owner, text.trim()]))
+  function rememberOpening(owner: string, text: string) {
+    const key = openingKey(owner, text)
+    recentOpenings.delete(key)
+    if (recentOpenings.size >= 512) recentOpenings.delete(recentOpenings.values().next().value!)
+    recentOpenings.add(key)
+  }
   const limiter = (limit: number) =>
     rateLimit({
       windowMs: 60000,
@@ -336,6 +346,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           allowImages: false, signal: controller.signal,
         }))
       if (!reply.designOnly || !reply.change) throw new Problem(422, reply.text)
+      rememberOpening(res.locals.owner, reply.text)
       res.json({ resume: applyChange(resume, reply.change), text: reply.text })
     } catch (error) {
       if (error instanceof Problem) throw error
@@ -360,14 +371,14 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     try {
-      res.json(
-        await trackWork('draft', controller.signal, () =>
-          draftResume(input, reserve(res.locals.owner), model, {
-            signal: controller.signal,
-            allowImages,
-          }),
-        ),
+      const draft = await trackWork('draft', controller.signal, () =>
+        draftResume(input, reserve(res.locals.owner), model, {
+          signal: controller.signal,
+          allowImages,
+        }),
       )
+      rememberOpening(res.locals.owner, draft.opening ?? draft.text)
+      res.json(draft)
     } catch (error) {
       if (error instanceof Problem) throw error
       throw new Problem(
@@ -389,6 +400,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     res.json(
       store.create(res.locals.owner, data.title, r, {
         review: data.review,
+        kimiReview: !!data.review && recentOpenings.has(openingKey(res.locals.owner, data.review)),
         opening: data.coach && !bedrock ? startCoaching(r) : undefined,
       }),
     )

@@ -469,10 +469,22 @@ export function writingAdvice(r: Resume) {
   return tips.slice(0, 3)
 }
 
+const countWords = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ')
+
 function coverage(input: DraftInput, candidate: Candidate) {
   const stats = contentStats(candidate.resume)
   const all = evidence(input.text)
   const saved = evidence(stats.text + ' ' + candidate.resume.contact)
+  // For the omission check only, "trained four colleagues" retains "trained
+  // 4 colleagues". Require both neighboring words so a different count or
+  // unrelated phrase cannot suppress the reminder.
+  if (input.mode === 'draft') {
+    const prose = ' ' + stats.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ' ') + ' '
+    for (const [, left, n, right] of input.text.toLowerCase().matchAll(/\b([a-z]+) (\d|1[0-2]) ([a-z]+)\b/g)) {
+      if (!saved.has(n) && prose.includes(' ' + left + ' ' + countWords[Number(n)] + ' ' + right + ' '))
+        saved.add(n)
+    }
+  }
   const missing = [...all].filter((token) => !saved.has(token))
   const links = references(candidate.resume)
   const sourceLinks = [

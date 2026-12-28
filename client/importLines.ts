@@ -1,8 +1,8 @@
 import type { PdfDesign } from '../shared/pdfDesign.ts'
 import { strFromU8, unzipSync } from 'fflate'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
-import { normalizeGithubUrl } from '../shared/contact.ts'
-import { bullet, dateParts, heading, safeLink, sameLink, type ImportLine } from './importText.ts'
+import { normalizeGithubUrl, safeLink } from '../shared/contact.ts'
+import { bullet, dateParts, heading, sameLink, type ImportLine } from './importText.ts'
 
 type Run = { text: string; x: number; y: number; end: number; height: number; font: string }
 type Row = { y: number; parts: Run[]; marginHeading?: boolean }

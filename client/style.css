@@ -601,6 +601,11 @@ textarea {
 textarea {
   resize: vertical;
 }
+.fields textarea[data-field='contact'] {
+  field-sizing: content;
+  min-height: calc(4lh + 20px);
+  max-height: calc(8lh + 20px);
+}
 .fields details {
   border: 1px solid var(--border);
   border-radius: 9px;

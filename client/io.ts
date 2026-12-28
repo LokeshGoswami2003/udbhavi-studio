@@ -1,21 +1,10 @@
 import { decodeDesign, type PdfDesign } from '../shared/pdfDesign.ts'
-import { bareGithubUrls, linkKey } from '../shared/contact.ts'
+import { bareGithubUrls, hasExactUrl, linkKey, safeLink } from '../shared/contact.ts'
 import { maxDocumentPages, schema, type Layout, type Resume, type Project } from '../shared/resume.ts'
 import { chatStream, type ChatControls, type ChatEvent } from '../shared/chat.ts'
 import { scanReader } from './scan.ts'
-import { mapRows, textLines, safeLink, type ImportLine } from './importText.ts'
+import { mapRows, textLines, type ImportLine } from './importText.ts'
 export { mapText } from './importText.ts'
-
-function hasExactUrl(source: string, url: string) {
-  const target = url.replace(/\/$/, '')
-  return source.split(/[\s|<>"']+/u).some(
-    (token) =>
-      token
-        .replace(/^[([«]+/, '')
-        .replace(/[.,;)\]»]+$/, '')
-        .replace(/\/$/, '') === target,
-  )
-}
 
 // Keep all valid PDF/DOCX link annotations even when visible text omits the
 // scheme (e.g. bare github.com/user/repo), plus normalized bare github.com paths.

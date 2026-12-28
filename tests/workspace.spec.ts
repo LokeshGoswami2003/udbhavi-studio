@@ -574,7 +574,11 @@ test('the selected design and draft survive signup, provider retry, review and r
     if (calls === 1) return route.fulfill({ status: 503, json: { error: 'Try again' } })
     await route.fulfill({
       json: {
-        resume: { ...body.resume, name: 'Taylor Example', skills: 'SQL' },
+        resume: {
+          ...body.resume, name: 'Taylor Example', skills: 'SQL',
+          contact: 'taylor@example.com | 555 010 1234 | Austin, TX | https://github.com/taylor-example',
+          projects: [{ title: 'Analytics dashboards', subtitle: 'SQL', dates: '', details: '' }],
+        },
         text: 'Which dashboards did you build?',
         layout: { pages: 1 },
       },
@@ -601,9 +605,21 @@ test('the selected design and draft survive signup, provider retry, review and r
   expect(calls).toBe(0)
   await button('Write my first draft').click()
   await expect(page.getByRole('alert')).toHaveText('Try again')
-  await button('Write my first draft').click()
   const review = page.getByRole('dialog')
+  await page.route('**/api/preview', async (route) => {
+    await expect(review.locator('.draft-paper[aria-busy="true"] .paper-skeleton')).toBeVisible()
+    await page.screenshot({ path: info.outputPath('draft-loading.png') })
+    await route.continue()
+  }, { times: 1 })
+  await button('Write my first draft').click()
   await expect(review.getByLabel('Blueprint draft page 1')).toBeVisible({ timeout: 15000 })
+  await expect(review.locator('.draft-placeholder')).toHaveCount(0)
+  const contact = page.getByRole('textbox', { name: 'Contact details', exact: true })
+  const checkContact = async () => {
+    await expect(contact).toHaveValue(/\nhttps:\/\/github.com\/taylor-example$/)
+    expect(await contact.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  }
+  await checkContact()
   await button('Your notes').click()
   await expect(review.locator('pre')).toHaveText(text)
   await button('PDF preview').click()
@@ -623,6 +639,11 @@ test('the selected design and draft survive signup, provider retry, review and r
   await expect(button('Chat settings')).toBeVisible()
   await expect(button('Blueprint')).toBeVisible()
   await expect(page.locator('.paper')).toContainText('Taylor Example II')
+  await page.getByRole('group', { name: 'Suggested actions' }).getByRole('button', { name: 'Check text & order' }).click()
+  await expect(page.getByRole('dialog', { name: 'Check text & order' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button('Edit').click()
+  await checkContact()
   expect(calls).toBe(2)
 })
 

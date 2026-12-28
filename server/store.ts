@@ -81,9 +81,10 @@ export function openStore(dir: string) {
     owner: string,
     title: string,
     resume: Resume,
-    { demo, review, opening, jobDescription }: {
+    { demo, review, kimiReview, opening, jobDescription }: {
       demo?: boolean
       review?: string
+      kimiReview?: boolean
       opening?: Reply
       jobDescription?: string
     } = {},
@@ -110,7 +111,7 @@ export function openStore(dir: string) {
             : opening
               ? [{ from: 'studio', ...opening, base: 1 }]
               : review
-                ? [{ from: 'studio', text: review }]
+                ? [{ from: 'studio', text: review, ...(kimiReview && { provider: 'kimi' as const }) }]
                 : [],
         },
       ],

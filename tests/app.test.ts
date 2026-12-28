@@ -1,16 +1,16 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { buildApp } from '../server/app.ts'
 import { openStore } from '../server/store.ts'
 import { parseProposal, localEdit } from '../server/assistant.ts'
 import { renderPDF } from '../server/pdf.ts'
-import { sample, templates, demoEdit, type Project } from '../shared/resume.ts'
+import { blank, sample, templates, demoEdit, type Project } from '../shared/resume.ts'
 import { maxThreads } from '../shared/chat.ts'
 import type { AddressInfo } from 'node:net'
 
-test('keeps accounts, versions and chats separate and checks stale writes', async (t) => {
-  const { app, store } = buildApp(':memory:')
+async function studio(t: TestContext, model?: Parameters<typeof buildApp>[2]) {
+  const { app, store } = buildApp(':memory:', false, model)
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
@@ -32,6 +32,38 @@ test('keeps accounts, versions and chats separate and checks stale writes', asyn
       return data
     }
   }
+  return { browser, store }
+}
+
+test('only an opening generated for this applicant gets Kimi credit after reload', async (t) => {
+  const previous = process.env.ENABLE_BEDROCK
+  process.env.ENABLE_BEDROCK = 'true'
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_BEDROCK
+    else process.env.ENABLE_BEDROCK = previous
+  })
+  const { browser } = await studio(t, async () => JSON.stringify({
+    text: 'Who used your catalogue?',
+    resume: { name: 'Taylor Example', projects: [{ title: 'Library catalogue' }] },
+  }))
+  const user = browser(), other = browser()
+  await user('/session')
+  await other('/session')
+  await user('/account/signup', { name: 'Taylor', email: 'taylor@example.org', password: 'fictional-test-only' })
+  const draft = await user('/draft', { mode: 'draft', text: 'Taylor Example\nLibrary catalogue', resume: blank() })
+  const data = { title: 'Library', resume: draft.resume, review: draft.text }
+  const saved = await user('/projects', data)
+  const loaded: Project = await user('/projects/' + saved.id)
+  const first = loaded.threads[0].messages[0]
+  assert.equal(first.provider, 'kimi')
+  assert.equal(first.base, undefined)
+  const edited = await user('/projects', { ...data, review: 'Another question?' })
+  assert.equal(edited.threads[0].messages[0].provider, undefined)
+  assert.equal((await other('/projects', data)).threads[0].messages[0].provider, undefined)
+})
+
+test('keeps accounts, versions and chats separate and checks stale writes', async (t) => {
+  const { browser, store } = await studio(t)
   const user = browser(),
     other = browser()
   const session = await user('/session')

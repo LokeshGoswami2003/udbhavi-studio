@@ -4,7 +4,8 @@ import { questions } from '../shared/guide.ts'
 import { applyChange, sample, blank, templates, type Resume } from '../shared/resume.ts'
 import { designs, blocks, recommend } from '../shared/templates.ts'
 import { compose } from '../server/pdf.ts'
-import { suggest } from '../server/orchestrator.ts'
+import { draftResume, suggest } from '../server/orchestrator.ts'
+import { draftReview } from '../server/quality.ts'
 import { parseProposal } from '../server/assistant.ts'
 
 test('all designs preserve document sections and link annotations', async () => {
@@ -22,6 +23,27 @@ test('all designs preserve document sections and link annotations', async () => 
     assert.ok(pdf.includes('mailto:maya@example.com'))
   }
 })
+test('a draft can spell out the same count without spending another model call', async () => {
+  const input = {
+    mode: 'draft' as const,
+    text: 'I trained 4 colleagues on Zendesk at Northlight as a Support Specialist.',
+    resume: blank(),
+  }
+  const role = { title: 'Support Specialist', subtitle: 'Northlight', details: 'Trained four colleagues on Zendesk.' }
+  let calls = 0
+  const result = await draftResume(input, () => calls++, async () => JSON.stringify({
+    text: 'What got easier for your colleagues?',
+    resume: { experience: [role] },
+  }))
+  assert.equal(calls, 1)
+  assert.equal(result.resume.experience[0].details, role.details)
+  assert.equal(draftReview(input, result), '')
+  for (const details of ['Trained colleagues.', 'Trained five colleagues.', 'Trained four customers.', 'Helped four colleagues.']) {
+    const resume = { ...result.resume, experience: [{ ...role, dates: '', details }] }
+    assert.match(draftReview(input, { ...result, resume }), /figures.*\(4\)/)
+  }
+})
+
 test('guided answers preserve existing fields and adapt to career stage', () => {
   const start: Resume = { ...blank(), earlyCareer: true, template: 'Campus' }
   const withName = questions(start)[0].save({ name: 'Example' })

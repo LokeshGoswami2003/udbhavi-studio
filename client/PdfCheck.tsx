@@ -3,6 +3,8 @@ import { loadPdf } from './io.ts'
 import { pdfCheck } from '../shared/pdfCheck.ts'
 import type { Resume } from '../shared/resume.ts'
 
+export const pdfCheckTitle = 'Check text & order'
+
 async function readPages(blob: Blob, signal: AbortSignal) {
   const { pdf, task } = await loadPdf(await blob.arrayBuffer())
   try {

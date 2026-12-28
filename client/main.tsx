@@ -77,7 +77,7 @@ import {
   type Project,
   type Version,
 } from '../shared/resume.ts'
-import { PdfCheck } from './PdfCheck.tsx'
+import { PdfCheck, pdfCheckTitle } from './PdfCheck.tsx'
 import './style.css'
 import './start.css'
 import './workbench.css'
@@ -93,7 +93,7 @@ const titles = {
   create: 'Start a résumé',
   browse: 'Browse templates',
   layout: 'Spacing & fit',
-  ats: 'Check text & order',
+  ats: pdfCheckTitle,
   rename: 'Rename résumé',
   import: 'Import résumé',
   remove: 'Delete résumé?',
@@ -1608,7 +1608,7 @@ function App() {
                     report.pages +
                     ' pages. Two pages can be appropriate for substantial experience.'}
               </p>
-              <button className="quiet" disabled={!pdf} onClick={() => open('ats')}>Check text &amp; order</button>
+              <button className="quiet" disabled={!pdf} onClick={() => open('ats')}>{pdfCheckTitle}</button>
               {report.bodyPt && (
                 <small>
                   Body text · {report.bodyPt} pt{' '}

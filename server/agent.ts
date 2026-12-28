@@ -1,4 +1,4 @@
-import { bareGithubUrls, contactItems } from '../shared/contact.ts'
+import { bareGithubUrls, contactItems, hasExactUrl, linkKey, profileLabel, safeLink } from '../shared/contact.ts'
 import { composition, composeDesign } from './design.ts'
 import { claimsEdit, skillClaims } from './conversation.ts'
 import { z } from 'zod'
@@ -625,33 +625,20 @@ function checkCredentialCorrection(
 
 function checkLink(link: string | undefined, source: string) {
   if (!link) return
-  if (!URL.canParse(link)) requireRevision('Use a valid URL.')
-  const url = new URL(link)
-  if (
-    !['https:', 'http:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    ![source, ...bareGithubUrls(source)]
-      .join('\n')
-      .split(/[\s|<>"']+/u)
-      .some(
-        (token) =>
-          token
-            .replace(/^[([«]+/, '')
-            .replace(/[.,;)\]»]+$/, '')
-            .replace(/\/$/, '') === link.replace(/\/$/, ''),
-      )
-  )
+  if (!safeLink(link)) requireRevision('Use a valid URL.')
+  if (!hasExactUrl(source, link) && !hasExactUrl(bareGithubUrls(source).join('\n'), link))
     requireRevision('Use the exact supplied public URL for a link, or omit the link.')
 }
 
 function checkIdentity(value: string, source: string) {
   const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim()
-  for (const part of value.split(/[|\n]/))
-    if (!normalize(source).includes(normalize(part)))
+  const visible = normalize(source)
+  for (const part of value.split(/[|\n]/)) {
+    if (!visible.includes(normalize(part)))
       requireRevision(
         'Copy names and contact details verbatim from user-provided text. Split contact items with |.',
       )
+  }
 }
 
 // Kimi only sees the details supplied in the request. Merge those into
@@ -1184,12 +1171,65 @@ export type DraftInput = {
   composeLayout?: boolean
 }
 
+function bodyLinks(r: Resume) {
+  return [
+    ...entryKeys(r).flatMap((k) => r[k]!.flatMap((e) => [e.link, ...(e.extraLinks ?? [])])),
+    ...(r.credentialLinks ?? []).map((ref) => ref.url),
+  ].filter((url): url is string => !!url)
+}
+
+// Only expose placement for URLs already present in the approved file links.
+export function importedProfiles(input: DraftInput) {
+  if (input.mode !== 'import' || !input.links?.length) return []
+  const links = new Set(input.links)
+  return contactItems(input.resume.contact).filter((url) => links.has(url) && safeLink(url))
+}
+
+const printedUrl = /\b(?:https?:\/\/|www\.|[\w.-]+\.[a-z]{2,}\/)[^\s|<>"']+/gi
+
+function importedContact(value: string, input: DraftInput, links: ReadonlySet<string>) {
+  const original = contactItems(input.resume.contact)
+  const reserved = new Set(bodyLinks(input.resume).map(linkKey))
+  const items = contactItems(value)
+  const visible = input.text.replace(printedUrl, ' ')
+  // An annotation is evidence only for its whole URL. It cannot supply a
+  // name, an email address, or part of another link.
+  for (const part of items) {
+    const annotated = links.has(part)
+    if (!annotated && !part.match(printedUrl)) {
+      checkIdentity(part, visible)
+      continue
+    }
+    const valid = (annotated || /https?:\/\//i.test(part)) ? safeLink(part) : true
+    const supplied = annotated || hasExactUrl(input.text, part)
+    const belongsToEntry = reserved.has(linkKey(part)) && !original.includes(part)
+    if (!valid || !supplied || belongsToEntry)
+      requireRevision(
+        'Use the exact personal URL from the header. Keep project and certificate links on their entries.',
+      )
+  }
+
+  // The local importer knows which targets were actually on the header row.
+  // Recover those even if the model kept only the visible label or omitted it.
+  const profiles = importedProfiles(input)
+  if (!profiles.length) return value
+  const kept = items.filter((part) => !profileLabel.test(part) || original.includes(part))
+  for (const url of profiles) {
+    const index = kept.findIndex((part) => linkKey(part) === linkKey(url))
+    if (index < 0) kept.push(url)
+    else kept[index] = url
+  }
+  const contact = kept.join(' | ')
+  return contact.length <= 500 ? contact : input.resume.contact
+}
+
 export function compileDraft(raw: string, input: DraftInput) {
   const { text, resume, design } = draft.parse(jsonOutput(raw))
   if (!input.composeLayout && design) requireRevision('Omit design. Preserve the selected layout.')
   const seed = input.resume
   const source = [input.text, seed.role].join('\n')
-  const linkSource = [source, ...bareGithubUrls(input.text), ...(input.links ?? [])].join('\n')
+  const sourceLinks = new Set(input.links)
+  const linkSource = [source, ...bareGithubUrls(input.text), ...sourceLinks].join('\n')
   if (!Object.values(resume).some((v) => (typeof v === 'string' || Array.isArray(v)) && v.length))
     requireRevision(
       'No fields extracted. Use the source text and leave only genuinely unknown fields empty.',
@@ -1199,7 +1239,10 @@ export function compileDraft(raw: string, input: DraftInput) {
     const value = resume[key]
     if (!value) continue
     if (input.mode === 'draft' && (key === 'summary' || key === 'credentials')) checkProse(value)
-    if (key === 'name' || key === 'contact') checkIdentity(value, source)
+    if (key === 'contact' && input.mode === 'import')
+      resume.contact = importedContact(value, input, sourceLinks)
+    else if (key === 'name' || key === 'contact')
+      checkIdentity(value, input.mode === 'import' ? input.text.replace(printedUrl, ' ') : source)
     else {
       checkEvidence(value, source, '', key)
       if (key === 'role' || key === 'skills') checkTerms(value, source)
@@ -1261,12 +1304,14 @@ export function compileDraft(raw: string, input: DraftInput) {
       next.credentials = seed.credentials
       if (!restored.includes('credentials')) restored.push('credentials')
     }
-    if (seed.credentialLinks?.length) {
-      const retained = seed.credentialLinks
+    if (seed.credentialLinks?.length || resume.credentialLinks?.length) {
+      const retained = seed.credentialLinks ?? []
+      const placed = new Set([...contactItems(next.contact), ...bodyLinks(seed)].map(linkKey))
       const additional = (resume.credentialLinks ?? []).filter(
         (l) =>
           certificateLines(next.credentials).includes(l.text) &&
-          !retained.some((existing) => existing.text === l.text || existing.url === l.url),
+          !placed.has(linkKey(l.url)) &&
+          !retained.some((existing) => existing.text === l.text),
       )
       next.credentialLinks = [...retained, ...additional].slice(0, 20)
     }
@@ -1277,10 +1322,11 @@ export function compileDraft(raw: string, input: DraftInput) {
   const originals = entryKeys(seed).flatMap((k) => seed[k]!)
   const entries = entryKeys(next).flatMap((k) => next[k]!)
   const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
-  const sourceLinks = new Set(input.links)
   const assignments = new Map<(typeof entries)[number], string[]>()
   const attached = new Set<string>()
-  if (input.mode === 'import')
+  if (input.mode === 'import') {
+    for (const url of contactItems(next.contact)) if (sourceLinks.has(url)) attached.add(linkKey(url))
+    for (const ref of next.credentialLinks ?? []) if (sourceLinks.has(ref.url)) attached.add(linkKey(ref.url))
     for (const original of originals) {
       const targets = [original.link, ...(original.extraLinks ?? [])].filter(
         (url): url is string => !!url && sourceLinks.has(url),
@@ -1296,8 +1342,9 @@ export function compileDraft(raw: string, input: DraftInput) {
       const candidates = entries.filter(match)
       if (candidates.length !== 1 || (!unique && originals.filter(sameEntry).length !== 1)) continue
       assignments.set(candidates[0], targets)
-      for (const url of targets) attached.add(url)
+      for (const url of targets) attached.add(linkKey(url))
     }
+  }
   for (const item of entries) {
     const supplied = assignments.get(item) ?? []
     const standalone = item.details
@@ -1306,10 +1353,10 @@ export function compileDraft(raw: string, input: DraftInput) {
       .filter((line) => /^(?:www\.)?github\.com\/\S+$/i.test(line))
     const returned = [item.link, ...(item.extraLinks ?? [])]
     const additions = [...standalone.flatMap(bareGithubUrls), ...returned].filter(
-      (url): url is string => !!url && !attached.has(url),
+      (url): url is string => !!url && !attached.has(linkKey(url)),
     )
     const urls = [...new Set([...supplied, ...additions])]
-    if (returned.some((url) => url && attached.has(url))) {
+    if (returned.some((url) => url && attached.has(linkKey(url)))) {
       delete item.link
       delete item.extraLinks
     }
@@ -1336,7 +1383,8 @@ export function compileDraft(raw: string, input: DraftInput) {
     const retained = new Set(numbers(JSON.stringify(next)))
     if (numbers(input.text).some((n) => !retained.has(n)))
       notes.push('Some figures or dates differ from the source. Compare them before saving.')
-    if (input.links?.some((link) => !JSON.stringify(next).includes(link)))
+    const placed = new Set([...contactItems(next.contact), ...bodyLinks(next)])
+    if (input.links?.some((link) => !placed.has(link)))
       notes.push('Check the extracted links. Some could not be assigned to entries.')
     if (sections.some((key) => next[key].length < seed[key].length))
       notes.push('The model grouped fewer entries than the local importer. Check each section.')
