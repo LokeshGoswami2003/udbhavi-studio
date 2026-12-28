@@ -44,13 +44,13 @@ export function reviewDecision(text: string) {
     .replace(/,? please$/, '')
     .trim()
   if (
-    /^(?:keep (?:the |my )?(?:original|previous version)|don['’]?t save(?: it| this)?|do not save(?: it| this)?|cancel|skip(?: this)?|discard(?: it| this| that| (?:the |this |that )?(?:change|draft|preview|suggestion))?)$/.test(
+    /^(?:no(?:pe)?[, ]+)?(?:please )?(?:keep (?:the |my )?(?:original|previous version)|don['’]?t save(?: it| this)?|do not save(?: it| this)?|cancel|skip(?: this)?|discard(?: it| this| that| (?:the |this |that )?(?:change|draft|preview|suggestion))?)$/.test(
       command,
     )
   )
     return false
   if (
-    /^(?:yes,? )?(?:please )?(?:(?:apply|save)(?: it| this| that| (?:the |this |that )?(?:changes?|draft|version|edit|suggestion))?|keep (?:it|this|that))$/.test(
+    /^(?:(?:yes|yep|looks good|sounds good)[,!. ]+)?(?:please )?(?:(?:apply|save)(?: it| this| that| (?:the |this |that )?(?:changes?|draft|version|edit|suggestion))?|(?:keep|use) (?:it|this|that)(?: version| one)?)$/.test(
       command,
     )
   )
@@ -98,7 +98,7 @@ export type ChatEvent =
   | { delta: string }
   | { resetStream: true }
   | { project: Project }
-  | { error: string; status: number }
+  | { error: string; status: number; resetAt?: number }
 
 /**
  * Incrementally extracts the top-level JSON `"text"` string value from partial

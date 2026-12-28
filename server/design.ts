@@ -25,7 +25,7 @@ export function composeDesign(source: Resume, design: z.infer<typeof composition
   const next: Resume = {
     ...automaticLayout(source),
     ...design,
-    order: [...new Set([...design.order, ...blocks])].filter(
+    order: [...new Set([...(source.summary.trim() ? ['summary' as const] : []), ...design.order, ...blocks])].filter(
       (key) => !key.startsWith('custom') || source[key] !== undefined,
     ),
   }
@@ -41,16 +41,19 @@ export function composeDesign(source: Resume, design: z.infer<typeof composition
 
 export const designInstructions = [
   'Choose a bespoke design for this applicant. Do not choose a template. Return "design" as a top-level JSON object alongside the other requested keys.',
-  'Required shape: {"structure":{"header":"Open","sections":"Stacked","entries":"Inline"},"order":["experience","projects","skills","education","credentials","summary"],"typeface":"Humanist","headings":"Rule","alignment":"Left","accent":"Ink"}. Choose each value for this specific content.',
+  'Required shape: {"structure":{"header":"Open","sections":"Stacked","entries":"Inline"},"order":["summary","experience","projects","skills","education","credentials"],"typeface":"Humanist","headings":"Rule","alignment":"Left","accent":"Ink"}. Choose each value for this specific content.',
   'Options: header Open|Ruled|Panel|Bar, sections Stacked|Side labels, entries Stacked|Inline, typeface Serif|Humanist|Sans, headings Rule|Underline|Plain|Band, alignment Left|Center, accent Ink|Pine|Cobalt|Teal|Clay|Plum. Side labels replace the heading decoration. Use Stacked sections for dense text or long section names. Prefer Inline entries when space is tight.',
-  'Order the most persuasive evidence first. Use each relevant section key once, including custom1 through custom6 if present. Use summary first only if it gives essential context. For a student, consider education or strong projects ahead of employment. Never use a section title as a key.',
+  'Place any summary directly below the header, then the most persuasive evidence. Use each relevant section key once, including custom1 through custom6 if present. For a student, consider education or strong projects ahead of employment. Never use a section title as a key.',
   'Optional design keys: emphasis Auto|Off|Metrics|Skills, margins Auto|Narrow|Standard|Wide, lineSpacing Auto|1.15|1.25|1.35|1.45, sectionGap Auto|6|9|12|15|18. Use strings. Prefer automatic spacing unless the evidence suggests otherwise.',
 ].join('\n')
 
 // Keep scoped edits and questions on the normal coaching path. A broad design
 // invitation always produces a reviewable proposal, even with direct edits on.
 export function requestsDesign(request: string) {
-  const q = request.trim().replace(/^(?:kimi[, ]+)?(?:(?:can|could|would) you |please )+/i, '')
+  const q = request.trim()
+    .replace(/^(?:the |my |this )?(?:page|résumé|resume|cv) (?:looks|feels|is) (?:too |a bit )?(?:empty|sparse|plain|crowded|cramped)[.,! ]+/i, '')
+    .replace(/^(?:kimi[, ]+)?(?:(?:can|could|would) you |please )+/i, '')
+    .replace(/[?.!, ]+(?:please )?(?:keep (?:every word|all (?:the )?(?:words|text|content)) (?:exactly )?(?:as (?:it is|they are)|unchanged|the same)|without changing (?:any |the )?(?:words|wording|content|text))[.!? ]*$/i, '')
   // Style adjectives are preferences for Kimi, never a fixed preset. Keep
   // compound content requests on the normal editing path.
   const styled = /^(?:(?:give|show) (?:me|it|my (?:résumé|resume|cv)) |(?:choose|pick|design|create|try) )(?:a |an |the )?(?:(?:more|clean|cleaner|professional|simple|modern|minimal(?:ist)?|elegant|classic|polished|compact|bold|traditional|understated|creative|formal|contemporary|subtle|fresh|new|and|,)[, ]+){1,5}(?:layout|look|design|style)(?: for (?:me|my (?:résumé|resume|cv)))?[.!? ]*$/iu

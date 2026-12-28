@@ -7,6 +7,7 @@ import {
   applyChange,
   withCredentials,
   certificateLines,
+  groupIssuers,
   entry,
   schema,
   sections,
@@ -495,6 +496,42 @@ function checkSkills(value: string, source: string) {
     )
 }
 
+// Job goals and requests to omit a detail can guide the coach, but cannot
+// substantiate a qualification or a previous title.
+function workEvidence(notes: string) {
+  return skillClaims(notes
+    .replace(/\b(?:want(?:ing)? (?:to )?|looking (?:to |for )|applying (?:to |for )|seeking |target(?: role)?[: ]+|aiming (?:to |for ))[^.!?;\n]*/gi, ' ')
+    .replace(/\b(?:don['’]?t|do not|never|haven['’]?t|have not|no experience (?:with|in))\s+[^.!?;\n]*/gi, ' '))
+}
+
+const namedTools = /\b(?:excel|powerpoint|salesforce|zendesk|jira|tableau|power bi|sap|quickbooks|shopify|slack|figma|python|javascript|typescript|react|angular|docker|kubernetes|kafka|mysql|postgresql|aws|azure|gcp|sql|terraform|openai|chatgpt|google sheets|microsoft office)\b/gi
+function checkTools(value: string, source: string) {
+  const names = [
+    ...(value.match(namedTools) ?? []),
+    ...(value.match(/\b[A-Z][a-z]+[A-Z][a-zA-Z]*\b/g) ?? []),
+    ...Array.from(value.matchAll(/\b(?:using|via|with|in|on)\s+([A-Z][a-zA-Z0-9.+#-]{2,})/g), m => m[1]),
+  ]
+  if (!names.length) return
+  try {
+    checkTerms(names.join(' '), source)
+  } catch (error) {
+    if (!(error instanceof RevisionNeeded)) throw error
+    throw new ScopeConflict('Remove unsupported tools. Only name tools the applicant has used.',
+      'I left that requirement out because I couldn’t confirm it from your experience.')
+  }
+}
+
+function checkEmployment(item: Entry, source: string, chat = false) {
+  // A chat update may correct spelling ("system analyse" → "Systems Analyst").
+  // A title explicitly tied to the employer still takes precedence over a goal.
+  if (!chat) checkTerms(item.title + ' ' + item.subtitle, source)
+  const company = item.subtitle.split(/\s+[|·–—]\s+/)[0].trim().toLowerCase()
+  if (!company) return
+  const clauses = source.toLowerCase().split(/[\n;]|(?<=[.!?])\s+/)
+  const held = clauses.filter(line => line.includes(company) && /\b(?:worked as|was|employed as|served as) (?:an? )?.+ (?:at|for|with) /.test(line))
+  if (held.length) checkTerms(item.title, held.join(' '))
+}
+
 function checkEvidence(
   value: string,
   source: string,
@@ -947,6 +984,7 @@ export function compileEdits(
     ...entryKeys(r).flatMap((s) => r[s]!.flatMap((e) => [e.title, e.subtitle, e.details, e.dates])),
   ].join('\n')
   const source = [savedContent, userText, ...bareGithubUrls(userText)].join('\n')
+  const experienceSource = savedContent + '\n' + workEvidence(userText)
   // Resolve the template before applying overrides. Keep content operations
   // in their original order so move and transfer indices remain valid.
   const switches = edits.filter((e) => e.op === 'set' && e.path === 'template')
@@ -959,6 +997,8 @@ export function compileEdits(
       continue
     }
     if (edit.op === 'add') {
+      if (edit.path === 'experience') checkEmployment(edit.value, experienceSource, true)
+      checkTools(edit.value.details, experienceSource)
       if (!edit.value.title.trim()) requireRevision('Include a title for each new entry.')
       if (groundTerms) checkTerms(edit.value.title + ' ' + edit.value.subtitle, source)
       checkProse(edit.value.details)
@@ -994,7 +1034,10 @@ export function compileEdits(
       const key = contentFields.safeParse(path)
       if (key.success) {
         const field = key.data
-        if (field === 'summary' || field === 'credentials') checkProse(value, r[field])
+        if (field === 'summary' || field === 'credentials') {
+          checkProse(value, r[field])
+          checkTools(value, experienceSource)
+        }
         if (field === 'name' || field === 'contact') {
           checkIdentity(value, instruction)
           // Hidden contact items must survive a change to one email, phone or profile.
@@ -1038,6 +1081,7 @@ export function compileEdits(
       if (match[3] !== 'details' || matches.length !== 1)
         requireRevision('Use the exact original text of one unique bullet in this entry’s details.')
       checkProse(edit.value, edit.original)
+      checkTools(edit.value, experienceSource)
       checkEvidence(
         edit.value,
         [item.title, item.dates, item.subtitle, edit.original, userText].join('\n'),
@@ -1054,6 +1098,7 @@ export function compileEdits(
       const field = leaf.parse(match[3])
       const value = String(edit.value).trim()
       if (field === 'details') {
+        checkTools(value, experienceSource)
         checkProse(value, item.details)
         const count = (s: string) =>
           new Set(
@@ -1223,11 +1268,25 @@ function importedContact(value: string, input: DraftInput, links: ReadonlySet<st
   return contact.length <= 500 ? contact : input.resume.contact
 }
 
-export function compileDraft(raw: string, input: DraftInput) {
+export function compileDraft(raw: string, input: DraftInput, recover = false) {
   const { text, resume, design } = draft.parse(jsonOutput(raw))
   if (!input.composeLayout && design) requireRevision('Omit design. Preserve the selected layout.')
   const seed = input.resume
   const source = [input.text, seed.role].join('\n')
+  const evidence = input.mode === 'draft' ? workEvidence(input.text) : source
+  const omitted = new Set<string>()
+  // Keep the strict interpreter for individual fields. Only the first-draft
+  // workflow may salvage verified parts for the applicant's review.
+  function verified(label: string, check: () => void) {
+    try {
+      check()
+      return true
+    } catch (error) {
+      if (!recover || input.mode !== 'draft' || !(error instanceof RevisionNeeded)) throw error
+      omitted.add(label)
+      return false
+    }
+  }
   const sourceLinks = new Set(input.links)
   const linkSource = [source, ...bareGithubUrls(input.text), ...sourceLinks].join('\n')
   if (!Object.values(resume).some((v) => (typeof v === 'string' || Array.isArray(v)) && v.length))
@@ -1238,7 +1297,35 @@ export function compileDraft(raw: string, input: DraftInput) {
     if (input.mode === 'draft' && (key === 'role' || key === 'name') && seed[key]) continue
     const value = resume[key]
     if (!value) continue
-    if (input.mode === 'draft' && (key === 'summary' || key === 'credentials')) checkProse(value)
+    if (input.mode === 'draft' && key === 'skills') {
+      resume.skills = value.split('\n').flatMap(line => {
+        const match = line.match(/^([^:]{1,40}):\s+/)
+        const label = match?.[1]
+        const parts = line.slice(match?.[0].length ?? 0).split(/[,;·]/).map(s => s.trim()).filter(Boolean)
+        const kept = parts.filter(skill => verified('skills', () => {
+          checkEvidence(skill, evidence)
+          checkSkills(skill, evidence)
+        }))
+        if (!kept.length) return []
+        const prefix = label && (skillLabels.test(label) || verified('skills', () => checkTerms(label, evidence)))
+        return [(prefix ? label + ': ' : '') + kept.join(', ')]
+      }).join('\n')
+      continue
+    }
+    if (input.mode === 'draft' && !verified(key, () => {
+      if (key === 'role') checkTerms(value, source)
+      if (key === 'summary' || key === 'credentials') {
+        checkProse(value)
+        checkTools(value, evidence)
+        if (key === 'credentials') checkTerms(value, evidence)
+      }
+      if (key !== 'contact' && key !== 'name') checkEvidence(value, source, '', key)
+      else checkIdentity(value, source)
+    })) {
+      delete resume[key]
+      if (key === 'credentials') delete resume.credentialLinks
+      continue
+    }
     if (key === 'contact' && input.mode === 'import')
       resume.contact = importedContact(value, input, sourceLinks)
     else if (key === 'name' || key === 'contact')
@@ -1248,7 +1335,19 @@ export function compileDraft(raw: string, input: DraftInput) {
       if (key === 'role' || key === 'skills') checkTerms(value, source)
     }
   }
-  for (const key of lists)
+  for (const key of lists) {
+    if (input.mode === 'draft' && resume[key]) {
+      resume[key] = resume[key].filter(item => verified(key, () => {
+        if (key === 'experience') checkEmployment(item, evidence)
+        else checkTerms(item.title + ' ' + item.subtitle, evidence)
+        checkEvidence([item.title, item.subtitle, item.dates].join('\n'), evidence)
+        item.details = item.details.split('\n').filter(line => verified('work details', () => {
+          checkProse(line)
+          checkTools(line, evidence)
+          checkEvidence(line, evidence, '', key + ' entry')
+        })).join('\n')
+      }))
+    }
     for (const item of resume[key] ?? []) {
       if (input.mode === 'draft') checkProse(item.details)
       checkEvidence(
@@ -1261,6 +1360,9 @@ export function compileDraft(raw: string, input: DraftInput) {
       checkLink(item.link, linkSource)
       for (const url of item.extraLinks ?? []) checkLink(url, linkSource)
     }
+  }
+  if (omitted.size && !resume.summary && !resume.skills && !resume.credentials && !lists.some(k => resume[k]?.length))
+    requireRevision('Use the actual job title, organization and tasks from the notes.')
   for (const reference of resume.credentialLinks ?? []) {
     checkLink(reference.url, linkSource)
     if (!certificateLines(resume.credentials).includes(reference.text))
@@ -1375,6 +1477,10 @@ export function compileDraft(raw: string, input: DraftInput) {
       .join('\n')
   }
   const notes = [text]
+  if (omitted.size) {
+    const fields = [...omitted].map(k => k === 'role' ? 'headline' : k.startsWith('custom') ? 'extra section' : k)
+    notes.unshift('Please check the ' + fields.join(' and ') + '. I left out wording I couldn’t verify.')
+  }
   if (restored.length)
     notes.push(
       'Kept local content for ' + restored.join(', ') + '. Check these sections against the original.',
@@ -1398,7 +1504,7 @@ export function compileDraft(raw: string, input: DraftInput) {
       )
   }
   return {
-    resume: design ? composeDesign(next, design) : schema.parse(next),
+    resume: schema.parse(groupIssuers(design ? composeDesign(next, design) : next)),
     text: notes.join(' '),
     ...(input.mode === 'import' && { opening: text, checks: notes.slice(1) }),
   }

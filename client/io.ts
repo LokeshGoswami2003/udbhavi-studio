@@ -64,24 +64,25 @@ export async function renderPreview(resume: Resume, signal: AbortSignal) {
   return { blob, layout }
 }
 
-async function request(path: string, body: unknown, method: string, chat?: ChatControls) {
+async function request(path: string, body: unknown, method: string, chat?: ChatControls, signal = chat?.signal) {
   const result = await fetch('/api' + path, {
     method,
     headers: { 'Content-Type': 'application/json', ...(chat && { Accept: chatStream }) },
     body: JSON.stringify(body),
-    signal: chat?.signal,
+    signal,
   })
   if (!result.ok) {
     const detail = await result.json().catch(() => null)
     throw Object.assign(new Error(detail?.error ?? 'The server couldn’t complete that request.'), {
       status: result.status,
+      resetAt: detail?.resetAt,
       uncertain: !detail?.error && (result.status===502 || result.status===504),
     })
   }
   return result
 }
-export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
-  return (await request(path, body, method)).json()
+export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET', signal?: AbortSignal): Promise<T> {
+  return (await request(path, body, method, undefined, signal)).json()
 }
 
 export async function sendChat(path: string, body: object, controls: ChatControls): Promise<Project> {
@@ -98,11 +99,10 @@ export async function sendChat(path: string, body: object, controls: ChatControl
       const timeout = AbortSignal.timeout(5000)
       const signal = controls.signal ? AbortSignal.any([timeout, controls.signal]) : timeout
       try {
-        const result = await fetch('/api' + path, { cache:'no-store', signal })
+        const result = await fetch('/api' + path + '?copyTurn=' + encodeURIComponent(body.turnId), { cache:'no-store', signal })
         if (result.ok) {
           const project: Project = await result.json()
-          const thread = project.threads.find((t) => t.id === body.thread)
-          if (thread?.messages.some((m) => m.from === 'studio' && m.turnId === body.turnId)) return project
+          if (project.threads.some(t => t.messages.some(m => m.from === 'studio' && m.turnId === body.turnId))) return project
         }
       } catch {
         controls.signal?.throwIfAborted()
@@ -126,7 +126,7 @@ async function readReply(path: string, body: object, controls: ChatControls): Pr
       while ((end = buffer.indexOf('\n')) !== -1) {
         const event: ChatEvent = JSON.parse(buffer.slice(0, end))
         buffer = buffer.slice(end + 1)
-        if ('error' in event) throw Object.assign(new Error(event.error), { status: event.status })
+        if ('error' in event) throw Object.assign(new Error(event.error), { status: event.status, resetAt: event.resetAt })
         if ('project' in event) return event.project
         if ('delta' in event) controls.onDelta?.(event.delta)
         else if ('resetStream' in event) controls.onResetStream?.()

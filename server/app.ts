@@ -1,4 +1,4 @@
-import { forgetsJob, resetsChat } from './conversation.ts'
+import { copyPlan, forgetsJob, resetsChat, protectOriginal } from './conversation.ts'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
@@ -331,9 +331,24 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     if (!bedrock) throw new Problem(403, 'Kimi is unavailable here. You can still use Edit.')
     if (!store.account(owner)) throw new Problem(403, 'Sign in to chat with Kimi.')
   }
-  const reserve = (owner: string) => () => {
-    checkAccess(owner)
-    return store.reserve(owner)
+  // Reserve one personal turn, but charge every call (including invisible
+  // repairs and visual reviews) to the shared provider budget.
+  const reserve = (res: Response) => {
+    const owner = res.locals.owner
+    let refund: (() => void) | undefined
+    res.once('close', () => {
+      if (!res.writableFinished || res.statusCode >= 400 || res.locals.failed) refund?.()
+    })
+    return () => {
+      checkAccess(owner)
+      const release = store.reserve(owner, !refund)
+      if (refund) return
+      refund = release
+      return () => {
+        release()
+        refund = undefined
+      }
+    }
   }
   api.post('/design', limiter(6), async (req, res) => {
     const { resume } = z.object({ resume: schema }).strict().parse(req.body)
@@ -342,7 +357,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     checkAccess(res.locals.owner)
     try {
       const reply = await trackWork('draft', controller.signal, () =>
-        suggest(resume, designRequest, [], reserve(res.locals.owner), model, {
+        suggest(resume, designRequest, [], reserve(res), model, {
           allowImages: false, signal: controller.signal,
         }))
       if (!reply.designOnly || !reply.change) throw new Problem(422, reply.text)
@@ -372,7 +387,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     res.once('close', () => controller.abort())
     try {
       const draft = await trackWork('draft', controller.signal, () =>
-        draftResume(input, reserve(res.locals.owner), model, {
+        draftResume(input, reserve(res), model, {
           signal: controller.signal,
           allowImages,
         }),
@@ -406,7 +421,11 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     )
   })
   const project = (req: Request, res: Response) => store.get(res.locals.owner, id.parse(req.params.id))
-  api.get('/projects/:id', (req, res) => res.json(project(req, res)))
+  api.get('/projects/:id', (req, res) => {
+    const original = project(req, res)
+    const turn = req.query.copyTurn
+    res.json((turn && store.copiedTurn(res.locals.owner, id.parse(turn))) || original)
+  })
   api.get('/projects/:id/history', (req, res) => {
     const p = project(req, res)
     res.json(
@@ -512,7 +531,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           // Snapshot the server's version, never the displayed proposal. The posting
           // belongs to the new thread from creation, even if the client disconnects.
           res.json(
-            store.create(owner, action.copyTitle, p.resume, { jobDescription: action.jobDescription }),
+            store.create(owner, action.copyTitle, p.resume, { jobDescription: action.jobDescription, originalId: p.id }),
           )
           return
         }
@@ -632,6 +651,13 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         // A response can be lost after commit. A replay returns today's project
         // (including any subsequent Undo) without reserving another AI attempt.
         const requestHash = action.turnId && digest(JSON.stringify({ base, action }))
+        const copy = action.turnId && store.copiedTurn(owner, action.turnId)
+        if (copy) {
+          if (copy.originalId !== p.id || copy.copyTurn.hash !== requestHash)
+            throw new Problem(409, 'This request changed. Reload before continuing.')
+          res.json(copy)
+          return
+        }
         const replay = action.turnId && t.messages.find((m) => m.turnId === action.turnId)
         if (replay) {
           if (replay.requestHash !== requestHash)
@@ -649,6 +675,10 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             'Another reply is in progress in this chat. Try again when it finishes.',
           )
         const context = t.messages.slice(t.contextStart ?? 0)
+        const plan = action.ai ? copyPlan(action.text, context, t.jobDescription) : undefined
+        if (plan && t.messages.some(m => m.change && !m.status && m.base === base))
+          throw new Problem(409, 'Apply or discard the pending change before making a copy.')
+        const protect = protectOriginal(action.text)
         const resending = action.ai && action.text === unansweredRequest(context)
         if (!resending && chatFull(t.messages.length))
           throw new Problem(409, 'Start a new chat to continue.')
@@ -685,24 +715,27 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         const onDelta = (delta: string) => writeEvent({ delta })
         const onResetStream = () => writeEvent({ resetStream: true })
         try {
-          reply = await trackWork('chat', controller.signal, () =>
+          if (plan && !plan.pasted && (!plan.edit || (!plan.job && /\b(?:this|that|the) (?:job|posting|position)\b/i.test(plan.intro)))) {
+            reply = { text: plan.job ? 'Which part of your experience would you like to highlight?' : 'What would you like to change in this copy? You can paste a job description here.' }
+          } else reply = await trackWork('chat', controller.signal, () =>
             suggest(
               p.resume,
-              action.text,
-              reset ? [] : resending ? context.slice(0, -2) : context,
-              action.ai ? reserve(owner) : undefined,
+              plan ? (plan.intro || 'How well do I match this job?') : action.text,
+              reset || plan ? [] : resending ? context.slice(0, -2) : context,
+              action.ai ? reserve(res) : undefined,
               model,
               {
                 version: base,
                 skipped: t.skipped,
                 tool: action.tool,
-                reviewFirst: action.direct === false,
+                reviewFirst: !!plan || protect || action.direct === false,
+                copyScope: plan?.summary ? 'summary' : plan ? 'copy' : undefined,
                 coachingNote: reset ? undefined : t.coachingNote,
-                jobDescription: reset || detach ? undefined : t.jobDescription,
+                jobDescription: reset || detach ? undefined : plan?.job ?? t.jobDescription,
                 allowImages: action.allowImages,
                 measuredLayout: (resume) => previews.read(owner, resume),
                 progress,
-                onDelta,
+                onDelta: plan || protect ? undefined : onDelta,
                 onResetStream,
                 signal: controller.signal,
               },
@@ -735,6 +768,34 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         t = thread(p, action.thread)
         if (t.revision !== previousRevision || JSON.stringify(t.messages) !== previousMessages)
           throw new Problem(409, 'This conversation changed. Reload before continuing.')
+        if (plan) {
+          // One atomic insert after verification. Never save the source, even
+          // when the model claims to have applied an edit or refuses to copy.
+          const suffix = plan.label || (plan.job ? 'Job' : 'Copy')
+          const name = p.title.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
+          const text = reply.change
+            ? (plan.summary ? 'Here’s a new summary to review in your copy.' : 'Here’s a change to review in your copy.')
+            : /(?:cannot|can’t|can't|unable to).{0,35}copy/i.test(reply.text)
+              ? 'What would you like to change in this copy?' : reply.text
+          const created = store.create(owner, name, p.resume, {
+            originalId: p.id,
+            jobDescription: plan.job,
+            copyTurn: action.turnId && requestHash ? { id: action.turnId, hash: requestHash } : undefined,
+            conversation: [
+              { from: 'you', text: action.text },
+              { ...reply, from: 'studio', text: 'Your original is unchanged. ' + text, base: 1,
+                provider: 'kimi', turnId: action.turnId, requestHash, reviewOnly: !!reply.change,
+                before: reply.change ? readField(p.resume, reply.change) : undefined },
+            ],
+          })
+          if (streaming) res.end(eventLine({ project: created }))
+          else res.json(created)
+          return
+        }
+        if (protect && reply.change) {
+          reply.reviewOnly = true
+          reply.text = 'This is a preview. Your original is unchanged.'
+        }
         if (detach) {
           delete t.jobDescription
           t.contextStart = t.messages.length
@@ -780,13 +841,14 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
   })
   api.use((e: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (res.destroyed) return
-    const fail = (status: number, error: string, requestId?: string) => {
+    const fail = (status: number, error: string, requestId?: string, resetAt?: number) => {
+      res.locals.failed = true
       // Once progress is visible the HTTP status is fixed. Carry the actual
       // failure code in the terminal event, including stale-version conflicts.
-      if (res.headersSent) res.end(eventLine({ status, error }))
-      else res.status(status).json({ error, requestId })
+      if (res.headersSent) res.end(eventLine({ status, error, resetAt }))
+      else res.status(status).json({ error, requestId, resetAt })
     }
-    if (e instanceof Problem) fail(e.status, e.message)
+    if (e instanceof Problem) fail(e.status, e.message, undefined, e.resetAt)
     else if (e instanceof z.ZodError || e instanceof SyntaxError)
       fail(400, 'Check your input and field lengths.')
     else if ((e as { status?: number }).status === 413) fail(413, 'This résumé exceeds the size limit.')

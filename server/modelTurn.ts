@@ -55,7 +55,8 @@ export function modelTurn(
       interrupted = true
       if (error instanceof Problem && [429, 503].includes(error.status)) {
         if (typeof refund === 'function') refund()
-        if (error.status === 429) throw new ProviderThrottle(429, error.message)
+        if (error.status === 429 && error.resetAt === undefined)
+          throw new ProviderThrottle(429, error.message)
       }
       throw error
     } finally {

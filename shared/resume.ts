@@ -289,7 +289,7 @@ export type Thread = {
   jobDescription?: string
   contextStart?: number
 }
-export type Project = { jobCopy?: boolean; id: string; title: string; version: number; resume: Resume; threads: Thread[] }
+export type Project = { jobCopy?: boolean; originalId?: string; id: string; title: string; version: number; resume: Resume; threads: Thread[] }
 export type ProjectSummary = Pick<Project, 'id' | 'title' | 'jobCopy'> & {
   updated?: number
   version?: number
@@ -342,6 +342,30 @@ export function certificateLines(value?: string) {
         .filter(Boolean),
     ),
   ]
+}
+// Some extractors put an issuer on its own line. Keep independent awards
+// separate and rebind the certificate hyperlink to the combined label.
+export function groupIssuers(resume: Resume) {
+  if (!resume.credentials?.includes('\n')) return resume
+  const rows: string[] = []
+  const renamed = new Map<string, string>()
+  for (const line of resume.credentials.split('\n')) {
+    const previous = rows.at(-1)
+    if (previous && /(?:\b(?:19|20)\d{2}\b|certifi(?:ed|cate|cation)|practitioner)/i.test(previous) &&
+        /^(?:issued by |issuer\s*:|[\p{L} &.'’-]{2,65}\b(?:institute|university|academy|college|foundation|association|council)$)/iu.test(line.trim()) &&
+        !resume.credentialLinks?.some(ref => ref.text === line.trim())) {
+      const combined = previous.trim() + ' · ' + line.trim()
+      rows[rows.length - 1] = combined
+      renamed.set(previous.trim(), combined)
+    } else rows.push(line)
+  }
+  if (!renamed.size) return resume
+  return {
+    ...resume,
+    credentials: rows.join('\n'),
+    ...(resume.credentialLinks && { credentialLinks: resume.credentialLinks.map(ref =>
+      ({ ...ref, text: renamed.get(ref.text) ?? ref.text })) }),
+  }
 }
 // Retain the annotation for a single in-place correction. Reordering,
 // deleting or replacing whole certificates requires explicit reassignment.

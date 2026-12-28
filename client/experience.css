@@ -342,3 +342,83 @@ header .export { gap: 6px; }
 @media (min-width: 761px) {
   .notice-region { left: auto; right: 20px; top: auto; bottom: 54px; transform: none; }
 }
+
+.first-message {
+  background: white;
+  padding: 14px;
+  border: 1px solid #b5ccc3;
+  border-radius: 18px;
+  box-shadow: 0 4px 16px #1b4d3a0a;
+}
+.first-message:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px #16704c12; }
+.first-message textarea, .first-message textarea:focus {
+  display: block;
+  padding: 4px 5px;
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  resize: vertical;
+  max-height: 34dvh;
+}
+.first-message > div, .draft-progress, .quota-note, .import-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.first-message > div { justify-content: space-between; margin-top: 10px; }
+.first-message .primary { padding: 0; width: 42px; height: 42px; border-radius: 50%; }
+.first-message .quiet { background: #eef6f1; color: var(--deep); border-radius: 20px; }
+.goal-back { max-width: 100%; font-size: 13px; color: var(--green); }
+.goal-back span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.first-help { margin-top: 7px; padding-left: 0; }
+.secondary-start { display: flex; gap: 16px; flex-wrap: wrap; }
+.secondary-start button { gap: 6px; font-size: 13px; padding: 4px 0; min-height: 36px; }
+.secondary-start button + button { border: none; }
+.secondary-start svg:last-child { display: none; }
+.after-import { margin: 6px auto; font-size: 13px; }
+.draft-options summary, .raw-import summary { cursor: pointer; color: var(--green); font-size: 13px; padding: 6px 0; }
+.draft-options[open] summary { margin-bottom: 6px; }
+.draft-progress { font-size: 13px; line-height: 1.4; }
+.draft-progress svg { flex-shrink: 0; }
+.import-settings .quiet { font-size: 13px; padding-block: 4px; }
+.import-intro.coach-review { max-height: 26dvh; align-items: flex-start; }
+.coach-review > div { flex: 1; min-width: 0; }
+.coach-review textarea { width: 100%; margin-top: 6px; min-height: 40px; font-size: 14px; resize: vertical; }
+.reading-view { overflow-wrap: anywhere; font-size: 15px; padding: 16px; background: #fff; border-radius: 8px; }
+.reading-view h3 { font: 600 26px/1.2 Source, Georgia, serif; margin: 0 0 5px; color: var(--deep); }
+.reading-view h4 { color: var(--deep); border-bottom: 1px solid var(--line); padding-bottom: 4px; margin: 18px 0 8px; }
+.reading-view div + div { margin-top: 16px; }
+.modal .reading-view p { font-size: inherit; white-space: pre-line; margin: 4px 0; color: #344d43; }
+.reading-view strong { font-weight: 600; }
+.reading-view p:empty { display: none; }
+.review-source .reading-view { margin-block: 12px; }
+.modal:has(.notes-footer) .notice { position: sticky; bottom: 0; }
+.import-intro:has(.draft-options[open]) { flex-wrap: wrap; max-height: 26dvh; }
+.quick-chips .mobile { display: none; }
+@media (max-width: 760px) {
+  .first-message { padding: 10px; }
+  .notice-region { top: 110px; width: max-content; max-width: 90vw; }
+  .notice-region span { display: block; text-align: center; }
+  .quick-chips .mobile { display: inline-flex; }
+  .quick-chips:has(.mobile:only-child) .mobile { flex: 0 0 auto; }
+  .view-preview .mobile.back { align-items: center; width: calc(100% - 14px); justify-content: space-between; }
+  .view-preview .mobile.back button { font-size: 13px; gap: 4px; min-height: 40px; padding: 5px 6px; }
+  .reading-view { font-size: 16px; padding: 12px; }
+  .review .coach-review { display: grid; grid-template-columns: 1fr auto; max-height: 29dvh; }
+  .review .coach-review button { max-width: none; }
+  .coach-review textarea { font-size: 16px; }
+  .modal:has(.notes-footer) { gap: 10px; }
+  .modal:has(.notes-footer) textarea[name=notes] { height: clamp(100px, 22dvh, 164px); }
+  .modal:has(.notes-footer) p { margin-block: 0; }
+  .draft-options .image-choice { font-size: 12px; }
+  .review .import-settings { justify-content: space-between; }
+  .import-intro:has(.draft-options) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .import-intro:has(.draft-options) > small { grid-column: 1/-1; }
+  .import-intro:has(.draft-options) > button { max-width: 100%; }
+  .import-intro:has(.draft-options[open]) .draft-options { grid-column: 1/-1; }
+}

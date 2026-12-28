@@ -521,6 +521,8 @@ export function Preview({
             ? 'Preview unavailable'
             : busy
               ? 'Updating PDF…'
+              : report?.warnings.some(w => w.startsWith('Your summary appears below'))
+                ? 'Check summary placement'
               : pages.length === 1
                 ? 'Fits on one page'
                 : pages.length + ' pages'}{' '}

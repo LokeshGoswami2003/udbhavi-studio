@@ -6,9 +6,11 @@ import { demoThread, sample, type Project, type Resume, type Reply } from '../sh
 
 export class Problem extends Error {
   status: number
-  constructor(status: number, message: string) {
+  resetAt?: number
+  constructor(status: number, message: string, resetAt?: number) {
     super(message)
     this.status = status
+    this.resetAt = resetAt
   }
 }
 let hashing = 0
@@ -81,12 +83,15 @@ export function openStore(dir: string) {
     owner: string,
     title: string,
     resume: Resume,
-    { demo, review, kimiReview, opening, jobDescription }: {
+    { demo, review, kimiReview, opening, jobDescription, conversation, copyTurn, originalId }: {
       demo?: boolean
       review?: string
       kimiReview?: boolean
       opening?: Reply
       jobDescription?: string
+      conversation?: Project['threads'][number]['messages']
+      copyTurn?: { id: string; hash: string }
+      originalId?: string
     } = {},
   ) {
     const p: Project = {
@@ -95,6 +100,8 @@ export function openStore(dir: string) {
       resume,
       version: 1,
       ...(jobDescription && { jobCopy: true }),
+      ...(copyTurn && { copyTurn }),
+      ...(originalId && { originalId }),
       threads: [
         {
           id: randomUUID(),
@@ -106,13 +113,14 @@ export function openStore(dir: string) {
               : review
                 ? 'Review draft'
                 : 'New chat',
-          messages: demo
+          ...(conversation && { revision: 1 }),
+          messages: conversation ?? (demo
             ? demoThread()
             : opening
               ? [{ from: 'studio', ...opening, base: 1 }]
               : review
                 ? [{ from: 'studio', text: review, ...(kimiReview && { provider: 'kimi' as const }) }]
-                : [],
+                : []),
         },
       ],
     }
@@ -130,6 +138,10 @@ export function openStore(dir: string) {
     })
     originals.set(p, JSON.stringify(p))
     return p
+  }
+  function copiedTurn(owner: string, turn: string) {
+    const row = db.prepare("SELECT body FROM projects WHERE owner=? AND json_extract(body,'$.copyTurn.id')=?").get(owner, turn)
+    return row && JSON.parse(String(row.body)) as Project & { copyTurn: { id: string; hash: string } }
   }
   function snapshot(p: Project, reason: string) {
     db.prepare('INSERT INTO versions VALUES(?,?,?,?,?)').run(
@@ -250,27 +262,30 @@ export function openStore(dir: string) {
       return session(destination, previous)
     })
   }
-  function reserve(owner: string) {
+  function reserve(owner: string, personalTurn = true) {
     const day = new Date().toISOString().slice(0, 10)
     transaction(() => {
       const exempt = unlimited.has(owner)
       if (!exempt) {
         const personal = db.prepare('SELECT count FROM usage WHERE day=? AND owner=?').get(day, owner)
         const total = db.prepare('SELECT count FROM daily_attempts WHERE day=?').get(day)
-        if (Number(personal?.count) >= 10 || Number(total?.count) >= 50)
-          throw new Problem(429, 'Daily AI limit reached. You can still edit and download your résumé.')
+        if ((personalTurn && Number(personal?.count) >= 10) || Number(total?.count) >= 50) {
+          const reset = new Date(Date.parse(day) + 86400000)
+          const label = Number(total?.count) >= 50 ? 'Studio’s shared daily AI limit reached.' : 'Daily AI limit reached.'
+          throw new Problem(429, label + ' Resets ' + reset.toUTCString() + '. You can still edit and download your résumé.', reset.getTime())
+        }
       }
       // Record even a zero so startup never backfills exempt usage into the shared budget.
       db.prepare(
         'INSERT INTO daily_attempts VALUES(?,?) ON CONFLICT(day) DO UPDATE SET count=count+excluded.count',
       ).run(day, exempt ? 0 : 1)
-      db.prepare(
+      if (personalTurn) db.prepare(
         'INSERT INTO usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET count=count+1',
       ).run(owner, day)
     })
     let refunded = false
     return () => {
-      if (refunded) return
+      if (refunded || !personalTurn) return
       refunded = true
       db.prepare('UPDATE usage SET count=count-1 WHERE owner=? AND day=? AND count>0').run(owner, day)
     }
@@ -281,6 +296,7 @@ export function openStore(dir: string) {
     guestWork,
     switchAccount,
     create,
+    copiedTurn,
     save,
     get,
     session,

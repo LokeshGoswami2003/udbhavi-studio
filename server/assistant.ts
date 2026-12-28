@@ -295,6 +295,7 @@ const editRules = [
 
 const draftRules = [
   rules,
+  'Keep employment titles verbatim, including when a different target job is mentioned. Leave role empty if unclear. Reuse the applicant’s own words in skills. Omit guesses, denied skills and details the person wants kept private. Keep the credential, issuer and date together on one line. Preserve spoken languages and each additional section under its own heading.',
   'Return {"text":"Brief review note or one useful question","resume":{"name":"","role":"","contact":"","summary":"","experience":[],"projects":[],"education":[],"skills":"","credentials":""}}. Use these keys plus the optional custom sections and titles described below. Each list contains entry objects. Skills and credentials are strings. Contact is a | separated string of verbatim items, including supplied personal profile URLs. Copy names and links exactly. Never manufacture placeholders.',
   'In import mode, faithfully reconstruct all supplied sections and entries from the source even when text order is unusual. Rejoin wrapped lines, recognize undated projects, separate the employer from the role, and attach supplied project links only where supported. Preserve all numbers, dates, contact details, bullets and results. Do not summarize away data to fit. For missing information leave empty fields.',
   'For imports, text is the first message in a coaching conversation. Choose one specific item worth discussing. Read the source for the action, audience and outcome before asking about just ONE missing detail. Never ask for something the applicant already supplied. If an audience is named, ask only about the effect on them. For example, “What became easier for those agents after you shared the guide?” Never combine questions, demand figures or describe extraction steps. When the work already speaks for itself, name the strongest evidence and stop. Keep it under 22 words.',
@@ -423,7 +424,7 @@ export function jobSummaryPrompt(r: Resume, request: string, layout: Layout): Mo
     system: [
       rules,
       coachVoice,
-      'Draft a short summary for review. Use the posting only to choose which existing contribution to highlight. Use words and skills from content, never qualifications found only in jobDescription. Keep all numbers from the current summary. Aim for two short sentences.',
+      'Draft a short summary for review. Use the posting only to choose which existing contribution to highlight. Use words and skills from content, never qualifications found only in jobDescription. Keep all numbers from the current summary. Use two short sentences, 20 to 35 words total, with one example. Leave the list of achievements in the work history.',
       'Return {"text":"Explain the focus in one short sentence.","edits":[{"op":"set","path":"summary","value":"..."}]}. If content lacks relevant evidence, ask one concrete question and return edits: []. Nothing has been saved.',
     ].join('\n'),
     maxTokens: 1024,
@@ -498,11 +499,16 @@ export const generate: Generate = async ({ system, context, maxTokens, images, s
         maxOutputTokens: maxTokens,
         maxRetries: 0,
         abortSignal,
+        // Consume error events below, including throttling after HTTP 200.
+        onError: () => {},
       })
       let text = ''
-      for await (const part of stream.textStream) {
-        text += part
-        const delta = extractor.push(part)
+      for await (const part of stream.fullStream) {
+        if (part.type === 'error') throw part.error
+        if (part.type === 'abort') throw abortSignal.reason ?? new DOMException('Timed out', 'TimeoutError')
+        if (part.type !== 'text-delta') continue
+        text += part.text
+        const delta = extractor.push(part.text)
         if (delta) onDelta(delta)
       }
       if ((await stream.finishReason) === 'length')
@@ -530,7 +536,8 @@ export const generate: Generate = async ({ system, context, maxTokens, images, s
         504,
         'Kimi took too long to reply. Your message is still here. Please try again.',
       )
-    if (status === 429) throw new Problem(429, 'Kimi is busy. Give it a moment and try again.')
+    if (status === 429 || (error instanceof Error && /ThrottlingException|TooManyRequestsException/i.test(error.name + ' ' + error.message)))
+      throw new Problem(429, 'Kimi is busy. Give it a moment and try again.')
     if (
       status === 403 ||
       status === 401 ||

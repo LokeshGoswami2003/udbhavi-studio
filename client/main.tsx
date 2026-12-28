@@ -1,7 +1,7 @@
 import { keepCorrections } from '../shared/importReview.ts'
 import { ImportReview } from './ImportReview.tsx'
 import { OriginalPdf } from './OriginalPdf.tsx'
-import { DraftPreview } from './DocumentProof.tsx'
+import { DraftPreview, ReadingView } from './DocumentProof.tsx'
 import { LinkPlacement } from './LinkPlacement.tsx'
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, download, extract, sendChat } from './io.ts'
+import { clearAttempts, rememberAttempt } from './recovery.ts'
 import { shortcutKey, fieldIssue, focusField } from './validation.ts'
 import { chatFull, maxCoachingNote, maxThreads, type ChatControls } from '../shared/chat.ts'
 import { Gallery, StartForm, Guide } from './Start.tsx'
@@ -94,6 +95,7 @@ const titles = {
   browse: 'Browse templates',
   layout: 'Spacing & fit',
   ats: pdfCheckTitle,
+  read: 'Résumé text',
   rename: 'Rename résumé',
   import: 'Import résumé',
   remove: 'Delete résumé?',
@@ -188,6 +190,7 @@ function App() {
   const [view, setView] = useState<View>('chat')
   const [hasDesignTool, setHasDesignTool] = useState(false)
   const [mobilePreview, displayPreview] = useState(false)
+  const [phone, setPhone] = useState(() => matchMedia('(max-width: 760px)').matches)
   const [transferNeeded, setTransferNeeded] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [missing, setMissing] = useState(false)
@@ -214,6 +217,17 @@ function App() {
   const [reviewFirst, setReviewFirst] = useState(
     () => localStorage.getItem('studio:reviewFirst') === 'on',
   )
+  const [resetAt, setResetAt] = useState(() => Number(sessionStorage.getItem('studio:resetAt')) || 0)
+  const limited = resetAt > Date.now()
+  const resetLabel = limited ? new Date(resetAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : ''
+  useEffect(() => {
+    if (resetAt) {
+      sessionStorage.setItem('studio:resetAt', String(resetAt))
+      const timeout = setTimeout(() => setResetAt(0), Math.max(0, resetAt - Date.now()))
+      return () => clearTimeout(timeout)
+    }
+    sessionStorage.removeItem('studio:resetAt')
+  }, [resetAt])
   const allowImages = visualReview && session?.visualReview !== false
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -223,14 +237,20 @@ function App() {
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [])
-  const [walkthrough, startWalkthrough] = useState<string>()
+  const [walkthrough, startWalkthrough] = useState<{ thread: string; message?: string }>()
+  const [chatSetup, setChatSetup] = useState<{ title: string; resume: Resume }>()
+  const [draftAnswer, setDraftAnswer] = useState('')
+  const draftRequest = useRef<AbortController | null>(null)
   const [original, showOriginal] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const [quotes, setQuotes] = useState<
     Record<string, { text: string; version: number; proposal: number }>
   >({})
   function forgetChatDrafts(ids: string[]) {
-    for (const id of ids) chatDrafts.current.delete(id)
+    for (const id of ids) {
+      chatDrafts.current.delete(id)
+      rememberAttempt(id)
+    }
     setQuotes((current) => {
       const next = { ...current }
       for (const id of ids) delete next[id]
@@ -260,6 +280,7 @@ function App() {
   useEffect(() => {
     const mobile = window.matchMedia('(max-width: 760px)')
     const reset = () => {
+      setPhone(mobile.matches)
       setEditReview(false)
       displayPreview(false)
       expand(false)
@@ -321,7 +342,7 @@ function App() {
   const quote = quotes[threadId]
   const proposal = active && pending ? active.messages.indexOf(pending) : -1
   useEffect(() => {
-    // Keep tab-specific navigation, never the transcript or unsent text.
+    // Keep navigation and recovery scoped to this tab.
     if (project?.id && threadId) sessionStorage.setItem('studio:chat:' + project.id, threadId)
   }, [project?.id, threadId])
   const path = '/projects/' + project?.id
@@ -404,6 +425,11 @@ function App() {
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return false
       const message = e instanceof Error ? e.message : ''
+      if (e instanceof Error && 'resetAt' in e && typeof e.resetAt === 'number') {
+        setResetAt(e.resetAt)
+        setError('Daily AI limit reached. Chat resets ' + new Date(e.resetAt).toLocaleString() + '. You can still edit and download.')
+        return false
+      }
       if (message.includes('move your guest projects')) {
         setTransferNeeded(true)
         setError('Confirm that you want to bring your guest résumés into this account.')
@@ -541,6 +567,10 @@ function App() {
         return
       }
       const target = session.projects.find(p => location.hash === '#resume/' + p.id)
+      if (!target && location.hash.startsWith('#resume/')) {
+        void run(load)
+        return
+      }
       visit(target?.id, false)
     }
     const shortcut = (e: KeyboardEvent) => {
@@ -602,10 +632,11 @@ function App() {
         throw error
       })
       setConflict(false)
-      if ('type' in data && data.type === 'target' && updated.id !== project?.id) {
+      if ('type' in data && (data.type === 'target' || data.type === 'chat') && updated.id !== project?.id) {
+        if (data.type === 'chat') forgetChatDrafts([threadId])
         setSession(current => current && rememberProject(current, updated))
         choose(updated)
-        notify('Created a copy for this job')
+        notify(updated.jobCopy ? 'Created a copy for this job' : 'Created a separate copy')
         return
       }
       if (updated.version === project?.version) updated.resume = project.resume
@@ -653,15 +684,19 @@ function App() {
       }
       close()
     })
-  const create = (name: string, resume?: Resume, guide = false, review?: string, coach = false) =>
-    run(async () => {
+  async function createProject(name: string, resume?: Resume, guide = false, review?: string, coach = false) {
       const p = await api<Project>('/projects', { title: name, resume, review, coach })
       setSession(current => current && rememberProject(current, p))
       choose(p)
       setGuiding(guide && questions(p.resume).length > 0)
-      if (coach && ai) startWalkthrough(p.threads[0].id)
+      if (coach && session?.bedrock) startWalkthrough({ thread: p.threads[0].id })
+      if (modal === 'import') {
+        if (ai && draftAnswer.trim()) startWalkthrough({ thread: p.threads[0].id, message: draftAnswer.trim() })
+        if (!session?.account && session?.bedrock && phone) displayPreview(true)
+      }
       if (!resume) setView('edit')
-    })
+  }
+  const create = (...args: Parameters<typeof createProject>) => run(() => createProject(...args))
   function importDraft(f: File, template?: Template) {
     if (dirty) return setError('Save or cancel your edits first.')
     void run(async () => {
@@ -690,6 +725,7 @@ function App() {
         showDraft(false)
         setEditReview(false)
         setMachine(undefined)
+        setDraftAnswer('')
         setImportMode('import')
         setLayoutOnly(false)
         setDesignImport(!!session?.bedrock && !template && !result.hasDesign)
@@ -734,6 +770,9 @@ function App() {
     }
     void run(async () => {
       setDrafting(true)
+      const controller = new AbortController()
+      draftRequest.current = controller
+      const began = performance.now()
       try {
         const seed = fromFile
           ? imported!
@@ -745,7 +784,9 @@ function App() {
           text,
           resume: seed,
           links: fromFile ? links : [],
-        })
+        }, 'POST', controller.signal)
+        controller.signal.throwIfAborted()
+        setDraftAnswer('')
         if (fromFile && !onlyDesign && initialImport) {
           const protectedDraft = keepCorrections(initialImport, seed, result.resume)
           if (protectedDraft.kept.length) {
@@ -756,7 +797,7 @@ function App() {
         setBackup(fromFile ? imported : undefined)
         setViewOriginal(false)
         setMachine({ ...result, onlyDesign })
-        showDraft(true)
+        showDraft(fromFile || !phone)
         setEditReview(false)
         setImported(result.resume)
         setImportMode(mode)
@@ -767,7 +808,11 @@ function App() {
           setTitle((result.resume.role || result.resume.name || 'My résumé').slice(0, 72))
         }
         setModal('import')
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          performance.measure('studio.draft.visible', { start: began })
+        }))
       } finally {
+        draftRequest.current = null
         setDrafting(false)
       }
     })
@@ -802,6 +847,10 @@ function App() {
       ? 'Export draft PDF'
       : 'Export PDF'
   async function signedOut() {
+    setResetAt(0)
+    clearAttempts()
+    setChatSetup(undefined)
+    setDraftAnswer('')
     clearThumbnails()
     chatDrafts.current.clear()
     for (const p of session!.projects) sessionStorage.removeItem('studio:chat:' + p.id)
@@ -825,17 +874,25 @@ function App() {
     close()
     await load('welcome')
   }
-  const aiDraftButton = (mode: 'draft' | 'import') => (
+  const aiDraftButton = (mode: 'draft' | 'import') => limited ? (
+    <div><small>AI resets {resetLabel}. You can still edit by hand.</small>
+      <button className="quiet" onClick={() => mode === 'import' ? setEditReview(true) : open('create')}>Edit details</button>
+    </div>
+  ) : drafting ? (
+    <div className="draft-progress" role="status">
+      <LoaderCircle className="spin" />
+      <span>{mode === 'draft' ? 'Checking your notes and preparing the page…' : 'Checking the layout. Your import is still here.'}</span>
+      <button className="quiet" onClick={() => draftRequest.current?.abort()}>Cancel</button>
+    </div>
+  ) : (
     <button
       type="button"
       className={mode === 'draft' ? 'primary' : 'outline'}
       disabled={busy || (mode === 'draft' ? !notes.trim() : !validation?.success)}
       onClick={() => generate(mode)}
     >
-      {drafting ? <LoaderCircle className="spin" /> : <WandSparkles />}
-      {drafting
-        ? 'Preparing your draft…'
-        : !account
+      <WandSparkles />
+      {!account
           ? 'Sign in to use Kimi'
           : mode === 'import'
             ? layoutOnly ? 'Restyle page' : 'Organize with Kimi'
@@ -901,7 +958,6 @@ function App() {
           ? 'Kimi will read your notes as written. You can review the draft before saving it.'
           : 'Sign in to share your notes with Kimi, your AI résumé coach.'}
       </small>
-      {account && modal === 'notes' && imageChoice}
     </>
   )
   const errorBox = (error || conflict) && (
@@ -992,6 +1048,8 @@ function App() {
       <ProjectList compact projects={session.projects} current={project.id} open={id => visit(id)} busy={busy} />
     </>
   )
+  const fileName = [proof?.name, project?.title].filter((part, i, all) => part && all.indexOf(part) === i)
+    .join(' - ') + (reviewing ? ' - Revised' : dirty ? ' - Draft' : ' - Resume')
   const downloads = project && r && proof && (
     <>
       {!home && <>
@@ -999,7 +1057,7 @@ function App() {
         <button className="item" disabled={!pdf || invalid} onClick={() => {
           if (report?.warnings.some(w => w.startsWith('Missing PDF font glyphs'))) return open('layout')
           if (!pdf) return
-          download(pdf, (proof.name || project.title) + (reviewing ? ' - Revised.pdf' : dirty ? ' - Draft.pdf' : ' - Resume.pdf'))
+          download(pdf, fileName + '.pdf')
           close()
           notify('PDF download started')
         }}><Download />{exportLabel}</button>
@@ -1007,25 +1065,28 @@ function App() {
       <button className="item" disabled={busy || invalid || !schema.safeParse(proof).success}
         onClick={() => void run(async () => {
           const { buildDocx } = await import('./docxExport.ts')
-          download(buildDocx(home ? project.resume : proof), project.title + (reviewing ? ' - Revised' : dirty ? ' - Draft' : '') + '.docx')
+          download(buildDocx(home ? project.resume : proof), fileName + '.docx')
           close()
           notify('Word download started')
         })}>
         <FileDown /> Download as Word
       </button>
       <button className="item" onClick={() => {
-        download(new Blob([JSON.stringify(project.resume, null, 2)], { type: 'application/json' }), project.title + '.json')
+        download(new Blob([JSON.stringify(project.resume, null, 2)], { type: 'application/json' }), fileName.replace(/ - (?:Draft|Revised)$/, ' - Resume') + '.json')
         close()
         notify('Backup download started')
       }}>
         <FileDown /> Download a backup
       </button>
       <small>A backup contains the last saved résumé and layout. Chats and past versions stay here.</small>
+      {!home && <button className="quiet" disabled={!pdf || !report} onClick={() => open('ats')}>{pdfCheckTitle}</button>}
     </>
   )
   const projectActions = project && (
     <>
       <h3>{home ? project.title : 'This résumé'}</h3>
+      {project.originalId && session.projects.some(p => p.id === project.originalId) &&
+        <button className="item" onClick={() => visit(project.originalId)}><ArrowLeft />Open original résumé</button>}
       {home && <button className="item" onClick={() => visit(project.id)}><FileText />Open résumé</button>}
       {home && ai && !pending && <button className="item" onClick={() => open('jobCopy')}><BriefcaseBusiness />Make a copy for a job</button>}
       <button className="item" onClick={() => open('rename')}>
@@ -1111,6 +1172,8 @@ function App() {
       {welcome ? (
         <Welcome
           busy={busy}
+          begin={text => { open('notes'); setNotes(text) }}
+          paste={text => importDraft(new File([text], 'My résumé.txt', { type: 'text/plain' }))}
           notes={session.bedrock ? () => open('notes') : undefined}
           upload={upload}
           scratch={() => open('create')}
@@ -1343,6 +1406,10 @@ function App() {
                   drafts={chatDrafts.current}
                   manageChats={project.threads.length >= maxThreads ? () => open('threads') : undefined}
                   checkPDF={() => open('ats')}
+                  limited={limited}
+                  resetLabel={resetLabel}
+                  editManually={() => setView('edit')}
+                  download={() => open('export')}
                   editField={(path, text) => {
                     setView('edit')
                     focusField(path, text)
@@ -1351,6 +1418,7 @@ function App() {
                   editPreferences={() => open('coachingNote')}
                   thread={thread}
                   resume={r}
+                  originalLink={project.originalId && session.projects.some(p => p.id === project.originalId) ? () => visit(project.originalId) : undefined}
                   version={project.version}
                   hints={questions(r).filter((q) => !thread.skipped?.includes(q.id))}
                   guide={() => setGuiding(true)}
@@ -1364,7 +1432,8 @@ function App() {
                   ai={ai}
                   reviewFirst={reviewFirst}
                   signIn={session.bedrock && !account ? () => open('account') : undefined}
-                  start={walkthrough === thread.id ? () => startWalkthrough(undefined) : undefined}
+                  start={walkthrough?.thread === thread.id ? () => startWalkthrough(undefined) : undefined}
+                  firstMessage={walkthrough?.thread === thread.id ? walkthrough.message : undefined}
                   selection={quote?.text ?? ''}
                   staleSelection={
                     !!quote && (quote.version !== project.version || quote.proposal !== proposal)
@@ -1386,10 +1455,15 @@ function App() {
               </div>
             </aside>
             <Splitter />
-            <button className="mobile back" onClick={() => displayPreview(false)}>
-              <ArrowLeft />
-              Editor
-            </button>
+            <div className="mobile back">
+              <button onClick={() => displayPreview(false)}><ArrowLeft />Editor</button>
+              <button onClick={() => open('read')}>Text view</button>
+              {!dirty && !reviewing && <button onClick={() => {
+                setView('edit')
+                setGuiding(false)
+                displayPreview(false)
+              }}>Edit details</button>}
+            </div>
             <Preview
               key={project.id}
               capture={proof === project.resume ? canvas => rememberThumbnail(project.id, project.version, canvas) : undefined}
@@ -1520,7 +1594,10 @@ function App() {
                   disabled={busy}
                 />
               </label>
-              {templateChoice('notes', noteTemplate)}
+              <details className="draft-options"><summary>Layout and privacy</summary>
+                {templateChoice('notes', noteTemplate)}
+                {account && imageChoice}
+              </details>
               {noteSeed?.role && <small>Target role · {noteSeed.role}</small>}
               {disclosure}
               <div className="notes-footer">{aiDraftButton('draft')}</div>
@@ -1548,6 +1625,7 @@ function App() {
                 }
                 create={(name, r, chat) => {
                   if (chat && session.bedrock && !account) {
+                    setChatSetup({ title: name, resume: r })
                     afterAuth('create')
                     setModal('login')
                     return
@@ -1596,6 +1674,7 @@ function App() {
               }}
             />
           )}
+          {modal === 'read' && proof && <ReadingView resume={proof} />}
           {modal === 'ats' && (pdf && proof && report ?
             <PdfCheck blob={pdf} resume={proof} warnings={report.warnings} variant={reviewing ? 'Revised PDF' : dirty ? 'Draft PDF' : 'Saved PDF'} /> :
             <p role="status">Waiting for the PDF preview…</p>)}
@@ -1651,8 +1730,7 @@ function App() {
                       pdf &&
                       download(
                         pdf,
-                        (proof?.name || project.title) +
-                          (reviewing ? ' - Revised.pdf' : dirty ? ' - Draft.pdf' : ' - Resume.pdf'),
+                        fileName + '.pdf',
                       )
                     }
                   >
@@ -1822,12 +1900,15 @@ function App() {
                 className={'review' + (editReview ? ' editing-fields' : '')}
                 key={machine ? 'ai' : 'manual'}
               >
-                <div className="import-intro">
+                <div className={'import-intro' + (machine && ai ? ' coach-review' : '')}>
                   {machine ? (
                     <>
                       <div>
-                        <b>From Kimi</b>
+                        <b>Kimi</b>
                         <small>{machine.opening ?? machine.text}</small>
+                        {ai && !machine.onlyDesign && <textarea aria-label="Reply to Kimi" rows={1}
+                          placeholder="Reply (optional)" maxLength={8000}
+                          value={draftAnswer} disabled={busy} onChange={e => setDraftAnswer(e.target.value)} />}
                         {!!machine.checks?.length && <details className="source-checks">
                           <summary>Import notes</summary>
                           {machine.checks.map(note => <small key={note}>{note}</small>)}
@@ -1838,6 +1919,7 @@ function App() {
                           className="outline"
                           onClick={() => {
                             setImported(backup)
+                            setDraftAnswer('')
                             showDraft(false)
                             setEditReview(false)
                             setMachine(undefined)
@@ -1860,7 +1942,7 @@ function App() {
                           : 'Kimi will read the text and links from your file. You can check the draft before saving.'
                         : 'Sign in for help from Kimi, your AI résumé coach.'}</small>
                       {aiDraftButton('import')}
-                      {account && !issue && <label className="design-opt-in">
+                      {account && !issue && <details className="draft-options"><summary>Options</summary><label className="design-opt-in">
                         <select aria-label="How should Kimi help?" disabled={busy}
                           value={layoutOnly ? 'design' : designImport ? 'both' : 'extract'}
                           onChange={event => {
@@ -1871,13 +1953,20 @@ function App() {
                           <option value="extract">Organize text only</option>
                           <option value="design">Design only · keep my wording</option>
                         </select>
-                      </label>}
+                      </label></details>}
                     </>
                   ) : (
                     <p>Check names, dates and links before saving.</p>
                   )}
                 </div>
-                <div className="import-settings">{templateChoice('import', imported.template)}</div>
+                <div className="import-settings">
+                  <button className="quiet" disabled={busy} onClick={() => {
+                    setGalleryReturn('import')
+                    setEditReview(false)
+                    setModal('browse')
+                  }}>Change template</button>
+                  <small>{imported.structure ? 'Custom layout' : imported.template}</small>
+                </div>
                 <div className="review-reference">
                   <div className="review-tabs">
                     <button
@@ -1901,10 +1990,10 @@ function App() {
                       }}
                       disabled={drafting}
                     >
-                      {importMode === 'draft'
+                      {importMode === 'draft' && !phone
                         ? 'Your notes'
                         : source
-                          ? 'File text'
+                          ? 'Text view'
                           : 'File details'}
                     </button>
                     {originalPdf && <button disabled={drafting} aria-pressed={viewOriginal && !editReview}
@@ -1949,8 +2038,13 @@ function App() {
                             ))}
                           </details>
                         )}
-                        {source ? (
+                        {source ? importMode === 'draft' && !phone ? (
                           <pre>{source}</pre>
+                        ) : (
+                          <>
+                            <ReadingView resume={imported} />
+                            <details className="raw-import" open={!!scanNote}><summary>{importMode === 'draft' ? 'Your notes' : 'Original file text'}</summary><pre>{source}</pre></details>
+                          </>
                         ) : (
                           <p>
                             This backup includes your résumé text, formatting and template.
@@ -1988,7 +2082,7 @@ function App() {
                   className="primary"
                   onClick={() => create(title, imported, false, machine?.opening ?? machine?.text)}
                 >
-                  {busy && !drafting ? <><LoaderCircle className="spin" />Saving…</> : 'Save résumé'}
+                  {busy && !drafting ? <><LoaderCircle className="spin" />Saving…</> : draftAnswer.trim() ? 'Save résumé and send reply' : 'Save résumé'}
                 </button>
               </div>
             </>
@@ -2112,10 +2206,9 @@ function App() {
                   <summary>How does chat work?</summary>
                   <p>
                     Studio uses Kimi through Amazon Bedrock. The default model is Kimi K3.1.
-                    Most messages use one request. A layout change or a retry can use up to three.
-                    Drafts from notes or files can use up to two.
+                    Your daily allowance covers 10 AI requests. Internal repairs and page checks count only toward Studio’s shared limit.
                   </p>
-                  <p>Use the square stop button to end a reply. Requests already sent still count toward your limit.</p>
+                  <p>Use the square stop button to end a reply. A failed request stays in this tab until you edit or resend it, delete the chat or sign out.</p>
                 </details>
               </>
             ) : (
@@ -2224,7 +2317,10 @@ function App() {
                   const result = await api<{session: Session}>('/account/' + modal, { ...data, transfer: data.transfer === 'on' })
                   const next = authThen
                   await load(screen === 'editor' ? 'editor' : 'home', result.session)
-                  if (next) setModal(next)
+                  if (next === 'create' && chatSetup) {
+                    await createProject(chatSetup.title, chatSetup.resume, false, undefined, true)
+                    setChatSetup(undefined)
+                  } else if (next) setModal(next)
                 })
               }}
             >
@@ -2237,8 +2333,7 @@ function App() {
               )}
               {authThen === 'create' ? (
                 <small>
-                  Your details will be here after you sign in. Choose Start with chat to begin the
-                  conversation.
+                  We’ll save your starting details and ask Kimi for the first question. Your name and contact fields stay out of that request.
                 </small>
               ) : (
                 authThen && (
@@ -2251,7 +2346,8 @@ function App() {
               {modal === 'signup' && (
                 <label>
                   Display name
-                  <input name="name" required maxLength={72} autoComplete="name" />
+                  <input name="name" required maxLength={72} autoComplete="name"
+                    defaultValue={(authThen === 'create' ? chatSetup?.resume.name : authThen === 'notes' ? noteSeed?.name : authThen === 'import' ? imported?.name : '')?.slice(0, 72)} />
                 </label>
               )}
               <label key="email">
@@ -2261,7 +2357,9 @@ function App() {
               <PasswordField key={modal} signup={modal === 'signup'} />
               {modal === 'signup' && <PasswordField signup confirm />}
               <button className="primary" disabled={busy}>
-                {busy ? <><LoaderCircle className="spin" />{modal === 'login' ? 'Signing in…' : 'Creating account…'}</> : <>{titles[modal]}<ChevronRight /></>}
+                {busy ? <><LoaderCircle className="spin" />{modal === 'login' ? 'Signing in…' : 'Creating account…'}</> : <>{authThen === 'create'
+                  ? modal === 'signup' ? 'Create account and start chat' : 'Sign in and start chat'
+                  : titles[modal]}<ChevronRight /></>}
               </button>
               <button
                 type="button"

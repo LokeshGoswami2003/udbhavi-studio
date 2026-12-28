@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
-import { schema, type Layout, type Resume } from '../shared/resume.ts'
+import { schema, sectionOrder, sectionName, type Layout, type Resume } from '../shared/resume.ts'
 import { loadPdf, renderPreview } from './io.ts'
 
 export function PaperSkeleton() {
@@ -10,6 +10,31 @@ export function PaperSkeleton() {
       <b />{Array.from({length: count}, (_, i) => <i key={i} />)}
     </div>)}
   </div>
+}
+
+// A legible, local review before any server-rendered preview. Preserve the
+// actual order, section names and paragraphs so misplaced text is easy to spot.
+export function ReadingView({ resume }: { resume: Resume }) {
+  return <article className="reading-view" aria-label="Résumé text">
+    <h3>{resume.name}</h3>
+    <strong>{resume.role}</strong>
+    {resume.contact && <p>{resume.contact}</p>}
+    {sectionOrder(resume).map(key => {
+      const value = resume[key]
+      if (!value?.length) return null
+      return <section key={key}>
+        <h4>{sectionName(resume, key)}</h4>
+        {typeof value === 'string' ? <p>{value}</p> : value.map((row, i) => (
+          <div key={i}>
+            <strong>{row.title}</strong>
+            <p>{[row.subtitle, row.dates].filter(Boolean).join(' · ')}</p>
+            {row.details && <p>{row.details}</p>}
+            {[row.link, ...(row.extraLinks ?? [])].filter(Boolean).map(url => <p key={url}>{url}</p>)}
+          </div>
+        ))}
+      </section>
+    })}
+  </article>
 }
 
 type Proof = { canvas: HTMLCanvasElement; layout: Layout; template: Resume['template']; page: number }
@@ -123,8 +148,8 @@ export function DraftPreview({ resume }: { resume: Resume }) {
           {loading || !proof
             ? 'Updating PDF…'
             : pages === 1
-              ? '1 page · ' + proof.layout.bodyPt + ' pt · ' + proof.layout.fill[0] + '% used'
-              : 'Page ' + current + ' of ' + pages + ' · ' + proof.layout.bodyPt + ' pt'}
+              ? 'One page'
+              : 'Page ' + current + ' of ' + pages}
         </small>
         <span className="grow" />
         {pages > 1 && (

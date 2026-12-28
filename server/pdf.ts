@@ -1350,7 +1350,7 @@ export function compose(r: Resume, maxPages = Infinity, visualReview = false): P
           lineBreak: false,
         })
       }
-      if (fill() < 28) layout.warnings.push('Only ' + fill() + '% of the last page is used.')
+      if (fill() < 28) layout.warnings.push('The last page is nearly empty. Try tightening the spacing.')
     }
     if (layout.splits) layout.warnings.push('One point runs onto the next page. Try making it shorter.')
     const longest = longestBullet(r)
@@ -1361,7 +1361,11 @@ export function compose(r: Resume, maxPages = Infinity, visualReview = false): P
           longest.value.length +
           ' characters. Try starting with the result and cutting a few words.',
       )
-    if (r.summary.trim().split(/\s+/).length > 45)
+    if (r.summary.trim() && order.find(key => r[key]?.length) !== 'summary')
+      layout.warnings.push('Your summary appears below other sections. Move it under your name to introduce your experience.')
+    if (r.summary.split(/[.!?]\s+/).some(line => line.trim().split(/\s+/).length > 28))
+      layout.warnings.push('A sentence in your summary is hard to scan. Try one achievement per sentence.')
+    else if (r.summary.trim().split(/\s+/).length > 45)
       layout.warnings.push('Your summary is over 45 words. Keep the highlights that matter most for this job.')
     if (!r.name.trim() || !r.contact.trim())
       layout.warnings.push('Complete your name and contact details before sharing.')

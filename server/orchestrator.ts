@@ -476,7 +476,7 @@ function correction(error: unknown): string {
 function retryMessage({ context }: ModelInput): string {
   switch (context.mode) {
     case 'draft':
-      return 'I couldn’t turn those notes into a résumé. Try starting with one job or project.'
+      return 'I couldn’t verify enough details for a draft. Your notes are here. Check the job title, organization and dates, or start with the form.'
     case 'import':
       return 'I couldn’t organize the file. You can still check the details and edit them yourself.'
     case 'design':
@@ -573,7 +573,7 @@ export async function draftResume(
     draftPrompt(data),
     turn,
     async (raw) => {
-      const result = compileDraft(raw, data)
+      const result = compileDraft(raw, data, data.mode === 'draft')
       const { layout } = await compose(result.resume, turn.signal)
       return { ...result, layout }
     },
@@ -654,6 +654,7 @@ export async function suggest(
     skipped?: string[]
     tool?: 'bullet'
     reviewFirst?: boolean
+    copyScope?: 'summary' | 'copy'
     jobDescription?: string
     coachingNote?: string
     measuredLayout?: (r: Resume) => Layout | undefined
@@ -867,7 +868,7 @@ export async function suggest(
     const readOnly = selectionAdvice || adviceOnly(request) || !!confirmation?.advice
     // Restrict only unambiguous single-section commands. Compound requests
     // and quoted job descriptions must still go through normal planning.
-    const field = jobPreview ? 'summary' : (confirmation?.field ?? sectionRequest(request))
+    const field = jobPreview || chat.copyScope === 'summary' ? 'summary' : (confirmation?.field ?? sectionRequest(request))
     const focused = quoted || !!passage || (!!field && !layoutRequest(scope))
     const advice = readOnly && !layoutRequest(scope) && !jobPreview
     const basePrompt = jobPreview
@@ -876,12 +877,19 @@ export async function suggest(
         ? advicePrompt(preview, request, messages, layout)
         : editPrompt(preview, request, messages, layout)
     personalize(basePrompt, chat.coachingNote)
+    if (chat.copyScope) {
+      basePrompt.system += '\nStudio is creating a separate copy. Work on that copy only. Do not discuss creating or saving it. ' +
+        (chat.copyScope === 'summary' ? 'Only set summary. Use two short sentences with one relevant achievement.' : 'Propose only the requested edits.')
+    }
     const finalCheck = !quoted && readinessCheck(request)
     if (finalCheck) {
       basePrompt.context.unsavedPreview = !!pending
       basePrompt.system +=
-        '\nGive a final verdict on the visible résumé. Consider the attached job if present. Check hasName, hasContact, content and layout warnings. Only flag an issue that should stop them sending it, such as missing contact information, a broken layout or a serious mismatch. Missing metrics, extra examples and style refinements alone are optional. If blocked, name one fix and why. Otherwise say it is ready and cite one specific strength. Use at most two short sentences. Do not list completed checks. Mention if this depends on an unsaved preview. Skip optional improvements, questions, scores, guarantees, suggestions and reviewLayout.'
+        '\nGive a final verdict on the visible résumé. Consider the attached job, hasName, hasContact, content and layout warnings. Separate readiness to send from the strength of the evidence. If blocked by missing contact information, broken layout or a serious mismatch, name one fix and why. Otherwise answer directly, cite a specific strength and offer at most one optional improvement based on the evidence, especially for a sparse page. For a student project, a public link may help if available. Never suggest padding, invented numbers or a requirement already declined. Mention if the answer depends on an unsaved preview. At most three short sentences. Skip scores, guarantees, questions and reviewLayout.'
     }
+    basePrompt.system += '\nRespect privacy requests throughout the conversation. For a career gap give a complete, speakable line without guessing or asking for a reason. Avoid bracketed placeholders, scripts to fill in or personal details the applicant chose to leave out. Use only facts they supplied.'
+    if (field === 'summary')
+      basePrompt.system += '\nPrefer two short sentences and one concrete example, around 20–35 words. Preserve existing facts and figures. Do not list every achievement.'
     if (quoted || passage) {
       basePrompt.context.selectedText = passage ? passage.original : selection
       basePrompt.system +=
@@ -1068,6 +1076,9 @@ export async function suggest(
         return { resume: preview, layout, reply: { text } }
       },
     )
+    if (readOnly && /\b(?:career break|gap|time (?:off|away)|return(?:ing)? to work)\b/i.test(request) &&
+        /\[[^\]]+\]/.test(proposal.reply.text))
+      proposal.reply.text = 'You can keep the reason private. Try saying “I took time away from paid work and I’m ready to return. I’d be happy to talk about how my experience fits this role.”'
     if (!finalCheck && !pending && !focused && (turn.remaining >= 2 || proposal.reviewLayout || layoutRequest(scope)))
       proposal = await reviewProposal(proposal, preview, scope, turn)
     if (proposal.reply.change && (chat.reviewFirst || confirmation?.preview || wantsPreview(request)))

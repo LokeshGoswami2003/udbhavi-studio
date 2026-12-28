@@ -58,11 +58,31 @@ function Example({ kimi }: { kimi: boolean }) {
   </div>
 }
 
-export function Welcome({ notes, upload, scratch, sample: explore, login, browse, busy }: StartActions & {
+export function Welcome({ notes, upload, scratch, sample: explore, login, browse, busy, begin, paste }: StartActions & {
+  begin: (text: string) => void
+  paste: (text: string) => void
   sample: () => void
   login: () => void
   browse: () => void
 }) {
+  const [message, type] = useState('')
+  const [goal, setGoal] = useState<string>()
+  const input = useRef<HTMLTextAreaElement>(null)
+  const help = (role = '') => {
+    setGoal(role)
+    type('')
+    input.current?.focus()
+  }
+  function proceed() {
+    const text = message.trim()
+    if (!text) return help()
+    if (/\n\s*(?:(?:professional|work|technical) )?(?:experience|employment|education|skills|projects)\s*:?\s*\n/i.test(text))
+      return paste(text)
+    if (goal === undefined && (text.split(/\s+/).length < 9 && !/[@\n]|\b(?:worked|built|helped|volunteered|created|made|managed|studied|designed)\b/i.test(text))) {
+      return help(/\b(?:not sure|unsure|don['’]?t know|no idea|help me)\b/i.test(text) ? '' : text)
+    }
+    begin([goal, text].filter(Boolean).join('\n'))
+  }
   return (
     <div className="welcome landing">
       <div className="home-bar">
@@ -74,21 +94,43 @@ export function Welcome({ notes, upload, scratch, sample: explore, login, browse
       <div className="landing-grid">
         <div className="landing-copy">
           <h1>Let’s build your résumé.</h1>
-          <p>{notes
-            ? 'Bring a draft or a few notes. Kimi, your AI résumé coach, can help you find the right words for your experience.'
-            : 'Bring a draft or start with a few questions. See your changes on the page as you go.'}</p>
+          {notes ? <>
+            <p aria-live="polite">{goal === undefined
+              ? 'What are you applying for? Paste your experience or attach a résumé.'
+              : 'What’s one thing you’ve done at work, in class or as a volunteer? A sentence is enough.'}</p>
+            <div className="first-message">
+              {goal !== undefined && <button className="goal-back" onClick={() => { type([goal, message].filter(Boolean).join('\n')); setGoal(undefined) }}>
+                <span>{goal || 'Still exploring'}</span><X size={14} />
+              </button>}
+              <textarea ref={input} aria-label="Your experience or goal" rows={3} maxLength={24000 - (goal?.length ?? 0) - 1}
+                disabled={busy} placeholder={goal === undefined ? 'I’m looking for my first job…' : 'I helped…'}
+                value={message} onChange={e => type(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia('(pointer: coarse)').matches) {
+                    e.preventDefault()
+                    proceed()
+                  }
+                }} />
+              <div>
+                <button className="quiet" onClick={upload} disabled={busy}><CloudUpload />Import a résumé</button>
+                <button className="primary" aria-label="Continue with my notes" onClick={proceed} disabled={busy || !message.trim()}><ArrowRight /></button>
+              </div>
+            </div>
+            {goal === undefined && <button className="quiet first-help" disabled={busy} onClick={() => help(message.trim())}>Help me get started</button>}
+          </> : <>
+          <p>Bring a draft or start with a few questions. See your changes on the page as you go.</p>
           <button className="drop-start" onClick={upload} disabled={busy}>
             <CloudUpload />
             <span><b>Import a résumé</b><small>Choose a file or drop it here</small></span>
             <ArrowRight />
           </button>
+          </>}
           <div className="file-hint">PDF, Word, text or a Studio backup · Up to 5 MB</div>
-          <div className="start-alternatives">
-            {notes && <button onClick={notes} disabled={busy}><NotebookPen />Start from rough notes<ChevronRight /></button>}
+          <div className={'start-alternatives' + (notes ? ' secondary-start' : '')}>
             <button onClick={scratch} disabled={busy}><MessageCircle />Start from scratch<ChevronRight /></button>
             <button className="optional-template" onClick={browse} disabled={busy}><LayoutTemplate />Browse templates<ChevronRight /></button>
           </div>
-          <p className="file-privacy">Your file opens on this device. Studio receives the details you preview or save.{notes && ' You choose when to share them with Kimi.'}</p>
+          <p className="file-privacy">Your file opens on this device. Studio receives the details you preview or save.{notes && ' You decide when to share your notes with Kimi, your AI résumé coach.'}</p>
         </div>
         <Example kimi={!!notes} />
       </div>

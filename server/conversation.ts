@@ -47,7 +47,7 @@ const editIntent =
 const applicantIntro =
   /^(?:please\b|i\b|my\b|here\b|can\b|could\b|do\b|don['’]t\b|would\b|how\b|what\b|where\b|am i\b|help\b|review\b|give\b|check\b|no edits\b|feedback\b|advice\b|suggest\b|is\b|does\b|compare\b|keep\b|without\b)/i
 
-export function splitPosting(text: string) {
+function postingParts(text: string) {
   const instruction = text.split('\nSelected PDF text:')[0]
   const header = postingHeader.exec(instruction)
   const inline = inlinePosting.exec(instruction)
@@ -58,7 +58,7 @@ export function splitPosting(text: string) {
   // A pasted title above "About the role" belongs to the posting, too.
   // Don't feed the company name or its figures back as applicant evidence.
   let intro = instruction.slice(0, boundary).trim()
-  if (intro && !applicantIntro.test(intro) && !editIntent.test(intro)) {
+  if (intro && !applicantIntro.test(intro) && !editIntent.test(intro) && !asksForCopy(intro)) {
     boundary = 0
     intro = ''
   } else if (inlineLabel && intro && /\b(?:this|that|the|a|following|for|to|against)$/i.test(intro)) {
@@ -66,11 +66,44 @@ export function splitPosting(text: string) {
   }
   const posting = instruction.slice(boundary).trim()
   const request =
-    editIntent.test(intro) && !adviceOnly(intro)
+    (editIntent.test(intro) || asksForCopy(intro)) && !adviceOnly(intro)
       ? intro
       : (intro ? intro + '\n' : '') +
         'Coach me on the most important fit or gap using my actual experience. No edits yet.'
-  return { posting, request }
+  return { posting, request, intro }
+}
+
+export function splitPosting(text: string) {
+  const parts = postingParts(text)
+  if (parts) return { posting: parts.posting, request: parts.request }
+}
+
+// Decide the destination before asking for prose. Only the applicant can
+// authorize a copy. Never interpret a job ad or quoted PDF as a command.
+function asksForCopy(text: string) {
+  return /\b(?:(?:make|create|start|work on|save|use|edit|tailor|in|on|as|for|to) (?:me )?(?:a |another |the |this )?(?:(?:separate|new|job[- ]specific|tailored|different) )*(?:copy|duplicate)|(?:new|separate|another|different) version|duplicate (?:it|this|my|the)|copy (?:my |the |this )?(?:résumé|resume|cv))\b/i.test(text)
+}
+
+export function protectOriginal(text: string) {
+  return /\b(?:(?:leave|keep|preserve|protect|without (?:changing|editing|touching)|don['’]?t (?:change|edit|touch|overwrite)|do not (?:change|edit|touch|overwrite)) (?:my |the |this )?(?:original|master|base|main)|(?:original|master|base) (?:résumé |resume |cv )?(?:unchanged|intact|untouched|as is))\b/i.test(text)
+}
+
+export function copyPlan(text: string, history: Message[], attached?: string) {
+  const instruction = text.split('\nSelected PDF text:')[0].trim()
+  const pasted = postingParts(instruction)
+  const intro = pasted?.intro ?? instruction
+  const explicit = asksForCopy(intro)
+  if (/\b(?:don['’]?t|do not|no need to|without) (?:make|making|create|creating|use|using|save|saving) (?:a )?(?:new |separate )?copy\b/i.test(intro)) return
+  if (intro && adviceOnly(intro)) return
+  if (!explicit && !pasted) return
+  if (!explicit && /\b(?:in place|this (?:document|version)|edit (?:my |the )?original)\b/i.test(intro)) return
+  const prior = sinceReset(history).findLast(m => m.from === 'you' && splitPosting(m.text))
+  const job = pasted?.posting ?? attached ?? (prior && splitPosting(prior.text)?.posting)
+  const label = job?.replace(/^(?:job (?:posting|description)|jd)\s*:\s*/i, '')
+    .split(/\r?\n|[.!?]\s/)[0].trim().slice(0, 54)
+  const edit = /\b(?:tailor|rewrite|edit|adapt|shorten|polish|update|improve|revise|align|match|highlight|change|add|remove|emphasize|reorder)\b/i.test(intro)
+  const summary = /\b(?:just|only) (?:my |the )?summary\b|\bsummary only\b/i.test(intro)
+  return { job, label, edit, summary, intro, pasted: !!pasted }
 }
 
 // "Could we try a shorter summary?" is an invitation to look at a draft.
@@ -86,7 +119,7 @@ function trialSection(text: string) {
 
 export function wantsPreview(text: string) {
   const instruction = text.split('\nSelected PDF text:')[0]
-  if (trialSection(instruction)) return true
+  if (trialSection(instruction) || protectOriginal(instruction) || asksForCopy(instruction)) return true
   return /\b(?:preview|show me (?:the (?:changes|draft|result) )?first|before (?:saving|applying|you (?:save|apply))|(?:do not|don['’]t) (?:apply|save)|let me (?:approve|review)|for (?:my )?(?:review|approval))\b/i.test(
     instruction,
   )

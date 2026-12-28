@@ -285,7 +285,7 @@ export function JobDescription({
   save: (text: string, copyTitle?: string) => void
 }) {
   const [text, setText] = useState(copyOnly ? '' : thread.jobDescription ?? '')
-  const [copy, setCopy] = useState(copyOnly)
+  const [copy, setCopy] = useState(copyOnly || !thread.jobDescription)
   const [title, setTitle] = useState<string>()
   const heading = text
     .trim()

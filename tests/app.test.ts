@@ -7,6 +7,7 @@ import { parseProposal, localEdit } from '../server/assistant.ts'
 import { renderPDF } from '../server/pdf.ts'
 import { blank, sample, templates, demoEdit, type Project } from '../shared/resume.ts'
 import { maxThreads } from '../shared/chat.ts'
+import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 
 async function studio(t: TestContext, model?: Parameters<typeof buildApp>[2]) {
@@ -34,6 +35,61 @@ async function studio(t: TestContext, model?: Parameters<typeof buildApp>[2]) {
   }
   return { browser, store }
 }
+
+test('chat creates one versioned copy per turn, even after a repair and a lost response', async t => {
+  const previous = process.env.ENABLE_BEDROCK
+  process.env.ENABLE_BEDROCK = 'true'
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_BEDROCK
+    else process.env.ENABLE_BEDROCK = previous
+  })
+  let calls = 0
+  const summary = 'Product designer with 7 years of experience building design systems.'
+  const { browser, store } = await studio(t, async ({ context }) => {
+    calls++
+    if (calls === 1) return JSON.stringify({text:'Your design systems work is relevant.', edits:[]})
+    assert.match(String(context.jobDescription), /Northwind/)
+    if (calls === 2) return '{'
+    return JSON.stringify({text:'I can’t create a separate copy.', edits:[{op:'set',path:'summary',value:summary}]})
+  })
+  const user = browser()
+  await user('/session')
+  await user('/account/signup', {name:'Taylor',email:'taylor@example.org',password:randomUUID()})
+  const base = await user('/projects',{title:'Master', resume:sample})
+  const path = '/projects/' + base.id
+  const body = {type:'chat', ai:true, direct:true, version:1, thread:base.threads[0].id, allowImages:false}
+  const original = await user(path,{...body,revision:0,turnId:randomUUID(),
+    text:'How well do I fit? Advice only.\nJob description: Designer at Northwind. Build design systems.'})
+  const action = {...body, revision:1, turnId:randomUUID(),
+    text:'Please make a separate copy for this job and tailor just the summary in that copy. Keep my original exactly as it is.'}
+  const copy = await user(path,action)
+  assert.notEqual(copy.id,base.id)
+  assert.equal(copy.originalId,base.id)
+  assert.equal(copy.jobCopy,true)
+  assert.match(copy.threads[0].jobDescription,/Northwind/)
+  assert.deepEqual(copy.resume,base.resume)
+  assert.equal(copy.threads[0].messages.at(-1).reviewOnly,true)
+  assert.equal(copy.threads[0].messages.at(-1).change.value,summary)
+  assert.deepEqual(await user(path,action),copy)
+  assert.deepEqual(await user(path+'?copyTurn='+action.turnId),copy)
+  await user(path,{...action,text:'A different request'},409)
+  const save = {type:'reply',accept:true,thread:copy.threads[0].id,version:1,revision:1,index:1}
+  const updated = await user('/projects/'+copy.id,save)
+  assert.deepEqual(updated.resume,{...base.resume,summary})
+  await user('/projects/'+copy.id, save, 409)
+  assert.deepEqual(await user(path,action),updated)
+  assert.deepEqual(await user(path),original)
+  assert.equal((await user(path+'/history')).length,1)
+  assert.equal(calls,3)
+  assert.equal(store.db.prepare('SELECT count FROM usage').get()?.count,2)
+  assert.equal(store.db.prepare('SELECT count FROM daily_attempts').get()?.count,3)
+  const owner = String(store.db.prepare('SELECT id FROM users WHERE email IS NOT NULL').get()?.id)
+  for (let i=0;i<8;i++) store.reserve(owner)
+  const error = await user(path,{...action,turnId:randomUUID()},429)
+  assert.ok(error.resetAt > Date.now())
+  assert.deepEqual(await user(path),original)
+  assert.equal(calls,3)
+})
 
 test('only an opening generated for this applicant gets Kimi credit after reload', async (t) => {
   const previous = process.env.ENABLE_BEDROCK

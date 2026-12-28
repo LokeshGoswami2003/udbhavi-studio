@@ -2,6 +2,7 @@ import type { PdfDesign } from '../shared/pdfDesign.ts'
 import { contactItems, normalizeGithubUrl, linkCaption, linkKey, profileLabel, safeLink } from '../shared/contact.ts'
 import {
   blank,
+  groupIssuers,
   sectionName,
   type SectionKey,
   customKeys,
@@ -56,7 +57,7 @@ const headings = {
     /^(?:(?:selected |peer-reviewed )?publications|research(?: experience)?|teaching(?: experience)?|(?:board(?: and advisory)?|advisory board) (?:service|leadership|positions|memberships)|leadership(?: experience)?|volunteering|volunteer (?:work|experience|service)|community service|patents|grants|presentations|fellowships|licensure)$/,
   contact: /^(?:contact(?: details| information)?|personal details|links|profiles)$/,
   other:
-    /^(?:interests?|languages|hobbies|coursework|additional information|extracurricular activities)$/,
+    /^(?:interests?|(?:spoken |foreign )?languages|hobbies|(?:relevant )?coursework|additional information|extracurricular activities)$/,
 }
 type Group = keyof typeof headings | 'header'
 export function heading(label: string) {
@@ -306,7 +307,7 @@ function parseEntries(input: ImportLine[], section: (typeof sections)[number], s
     }
     // Word exports separate the entry title and year with a middle dot.
     // Keep a year in the title unless it has a clear date separator.
-    const separateYear = /(?:\t|\s·\s+)(?:19|20)\d{2}$/.test(text)
+    const separateYear = /(?:\t|\s[·|]\s+)(?:19|20)\d{2}$/.test(text)
     const { body, dates } =
       !isBullet || education || !last
         ? dateParts(text, education || separateYear)
@@ -454,7 +455,10 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
     const inline = colon > 0 && colon < 60 && !bullet.test(text)
     const prefix = inline ? heading(text.slice(0, colon)) : undefined
     let section: Group | undefined =
-      heading(text) ?? (row.sectionTitle ? 'custom' : prefix === 'other' ? undefined : prefix)
+      heading(text) ?? (row.sectionTitle ? 'custom' : prefix)
+    if (section === 'other') section = 'custom'
+    if (prefix === 'other' && (design || current === 'education' || current === 'experience') && !row.sectionTitle)
+      section = undefined
     if (section === 'projects') {
       const name = projectHeadings.find((s) => s.toLowerCase() === text.toLowerCase())
       if (name) r.titles = { ...r.titles, projects: name }
@@ -482,7 +486,7 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
       current = section
       if (section === 'custom') {
         const label = (inline ? text.slice(0, colon) : text).replace(/^\d+[.)\s-]+/, '').trim()
-        if (extra.size < customKeys.length || extra.has(label)) {
+        if (extra.size + labeled.size < customKeys.length || extra.has(label)) {
           custom = extra.get(label) ?? []
           extra.set(label, custom)
         } else {
@@ -491,8 +495,7 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
           continue
         }
       }
-      if (section === 'other') (groups.other ??= []).push({ text })
-      if (!inline || section === 'other' || !text.slice(colon + 1).trim()) continue
+      if (!inline || !text.slice(colon + 1).trim()) continue
     }
     ;(current === 'custom' && custom ? custom : (groups[current] ??= [])).push({
       ...row,
@@ -503,7 +506,10 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
   const free = customKeys.filter((k) => !labeled.has(k))
   for (const [i, [label, rows]] of [...extra].entries()) {
     const key = free[i]
-    if (!key) break
+    if (!key) {
+      ;(groups.other ??= []).push({ text: label }, ...rows)
+      continue
+    }
     r[key] = parseEntries(rows, 'projects')
     r.titles = { ...r.titles, [key]: label }
   }
@@ -517,7 +523,11 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
     const separator = !r.skills ? '' : category ? '\n' : /[,;:]$/.test(r.skills) ? ' ' : ' · '
     r.skills += separator + skill
   }
-  const extras = [...(groups.credentials ?? []), ...(groups.other ?? [])]
+  // Beyond the six named sections, retain the heading with its content
+  // for review rather than treating miscellaneous facts as qualifications.
+  if (groups.other?.length)
+    r.summary = [r.summary, ...groups.other.map(row => row.text)].filter(Boolean).join('\n')
+  const extras = groups.credentials ?? []
   if (extras.length)
     r.credentials = extras
       .map((row) => {
@@ -533,7 +543,7 @@ export function mapRows(lines: ImportLine[], design?: PdfDesign): Resume {
       })
       .filter(Boolean)
       .join('\n')
-  return r
+  return design ? r : groupIssuers(r)
 }
 export function textLines(source: string): ImportLine[] {
   return source

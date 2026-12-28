@@ -1,5 +1,6 @@
 import { ChangeList } from './Workbench.tsx'
 import { pdfCheckTitle } from './PdfCheck.tsx'
+import { recoverAttempt, rememberAttempt, type Attempt } from './recovery.ts'
 import { fieldIssue } from './validation.ts'
 import { ChatTools, CoachNote } from './Coach.tsx'
 import { SelectedText, UserMessage } from './ChatExtras.tsx'
@@ -705,6 +706,10 @@ type ChatProps = {
   drafts: Map<string, string>
   manageChats?: () => void
   checkPDF: () => void
+  limited: boolean
+  resetLabel: string
+  editManually: () => void
+  download: () => void
   editField: (path: string, text?: string) => void
   editTarget: () => void
   editPreferences: () => void
@@ -719,6 +724,8 @@ type ChatProps = {
   ai: boolean
   reviewFirst: boolean
   start?: () => void
+  firstMessage?: string
+  originalLink?: () => void
   signIn?: () => void
   settings: () => void
   upload: () => void
@@ -736,6 +743,10 @@ export function Chat({
   drafts,
   manageChats,
   checkPDF,
+  limited,
+  resetLabel,
+  editManually,
+  download,
   editField,
   editTarget,
   editPreferences,
@@ -751,6 +762,8 @@ export function Chat({
   reviewFirst,
   settings,
   start,
+  firstMessage,
+  originalLink,
   signIn,
   upload,
   action,
@@ -759,7 +772,12 @@ export function Chat({
   hints,
   addDetail,
 }: ChatProps) {
-  const [draft, setDraft] = useState(() => drafts.get(thread.id) ?? '')
+  const [restored] = useState(() => {
+    const failed = recoverAttempt(thread.id)
+    if (!failed || thread.messages.some(m => m.turnId === failed.turnId)) return
+    return failed
+  })
+  const [draft, setDraft] = useState(() => drafts.get(thread.id) ?? restored?.text ?? '')
   useEffect(() => {
     if (draft) drafts.set(thread.id, draft)
     else drafts.delete(thread.id)
@@ -842,16 +860,15 @@ export function Chat({
     })
     return () => cancelAnimationFrame(frame)
   }, [streamText])
-  const [failed, setFailed] = useState('')
-  const lastAttempt = useRef<{ text: string; turnId: string; version: number; revision: number; preview: boolean } | null>(
-    null,
-  )
+  const [failed, setFailed] = useState(restored?.text ?? '')
+  const lastAttempt = useRef<Attempt | null>(restored ?? null)
   const started = useRef(false)
   useEffect(() => {
     if (!ai || !start || busy || started.current) return
     started.current = true
     start()
-    if (!thread.messages.length) void send('Help me build my résumé, one question at a time.')
+    if (firstMessage) void send(firstMessage)
+    else if (!thread.messages.length) void send('Help me build my résumé, one question at a time.')
   }, [start, ai, busy])
   const unanswered = ai ? unansweredRequest(thread.messages.slice(thread.contextStart ?? 0)) : undefined
   const resending = !!pending && pending === unanswered
@@ -942,6 +959,11 @@ export function Chat({
     }
     // Bind typed decisions to the same visible proposal and version as the buttons.
     const accept = reviewing && !retry && !selection && text === draft ? reviewDecision(text) : undefined
+    if (ai && reviewing && !selection && text === draft && /^(?:yes|no|yep|ok(?:ay)?|sure|looks good|sounds good)[.! ]*$/i.test(text.trim())) {
+      noteHistory('Do you mean the preview? Say “apply it” to save it or “keep the original” to discard it.')
+      showPending()
+      return
+    }
     if (accept !== undefined) {
       const ok = await action({ type: 'reply', index: pendingIndex, accept, ...threadRef })
       if (ok) {
@@ -953,6 +975,7 @@ export function Chat({
       input.current?.focus()
       return
     }
+    if (limited) return noteHistory('AI resets ' + resetLabel + '. You can still edit and download.')
     const request = !retry && selection && text === draft ? text + quote : text
     const sentDraft = (!preview && text === draft) || (retry && text === draft + quote)
     const controller = new AbortController()
@@ -966,7 +989,7 @@ export function Chat({
       noteHistory('This browser couldn’t start a message. Your draft is still here. Try an updated browser or an HTTPS connection.')
       return
     }
-    const previewOnly = preview || !!(retry && previous?.text === request && previous.preview)
+    const previewOnly = preview || !!(previous?.text === request && previous.preview)
     lastAttempt.current = { text: request, turnId, version, revision, preview: previewOnly }
     activeTurn.current = controller
     setStage('reading')
@@ -995,10 +1018,12 @@ export function Chat({
     )
     activeTurn.current = null
     if (!success) {
+      if (lastAttempt.current && !controller.signal.aborted) rememberAttempt(thread.id, lastAttempt.current)
       if (sentDraft && quote && input.current?.value && request.endsWith(quote)) clear(selection)
-      if (sentDraft) setDraft((current) => current || draft)
+      if (sentDraft || firstMessage === request) setDraft((current) => current || draft || request)
       if (!controller.signal.aborted || !sentDraft || input.current?.value) setFailed(request)
     } else {
+      rememberAttempt(thread.id)
       lastAttempt.current = null
       if (sentDraft || (quote && request.endsWith(quote))) clear(selection)
     }
@@ -1019,6 +1044,7 @@ export function Chat({
         aria-label="Chat messages"
         onScroll={updateScroll}
       >
+        {originalLink && !pending && <button className="quiet original-link" disabled={busy} onClick={originalLink}>Open original résumé</button>}
         {!thread.messages.length && !pending && !signIn && selection && (
           <div className="empty chat-intro">
             <Mark size={38} />
@@ -1039,11 +1065,6 @@ export function Chat({
             <button className="primary" disabled={busy} onClick={() => send(fitRequest)}>
               See how I match
             </button>
-            {hasWork && (
-              <button className="quiet" disabled={busy} onClick={() => send(summaryPreview)}>
-                Try a new summary
-              </button>
-            )}
           </div>
         )}
         {!thread.messages.length && !pending && !signIn && !selection && !thread.jobDescription && (
@@ -1067,7 +1088,7 @@ export function Chat({
             {auditTips.length > 0 && (
               <div className="audit-tips" role="group" aria-label="Ideas for your résumé">
                 <small className="audit-heading">Or pick one thing to work on</small>
-                {auditTips.map((tip) => (
+                {auditTips.slice(0, 1).map((tip) => (
                   <button
                     key={tip.id}
                     type="button"
@@ -1082,6 +1103,11 @@ export function Chat({
               </div>
             )}
           </div>
+        )}
+        {ai && hasWork && !thread.jobDescription && !pending && !reviewing && !selection && thread.messages.length <= 1 && (
+          <button className="quiet after-import" disabled={busy} onClick={editTarget}>
+            <BriefcaseBusiness /> Applying to a particular job?
+          </button>
         )}
         {thread.messages.map((m, i) =>
           m.from === 'you' ? (
@@ -1282,7 +1308,8 @@ export function Chat({
                 editField(recovery.path, blockedText)
               }}>Edit this line manually</button>
             )}
-            {failed && (
+            {limited && <div className="quota-note"><small>AI resets {resetLabel}.</small><button className="quiet" disabled={busy} onClick={editManually}>Edit résumé</button><button className="quiet" disabled={busy || !ready} onClick={download}>Download</button></div>}
+            {failed && !limited && (
               <button
                 className="quiet"
                 disabled={busy || staleSelection}
@@ -1296,10 +1323,10 @@ export function Chat({
                 <MessageCircleQuestion /> Coach me
               </button>
             )}
-            {ai && !pending && !draft && !reviewing && !selection && !failed && !unanswered && (hasWork || thread.jobDescription) && thread.messages.length > 0 && (
+            {ai && !limited && !pending && !draft && !reviewing && !selection && !failed && !unanswered && (hasWork || thread.jobDescription) && thread.messages.length > 0 && (
               <div className="quick-chips" role="group" aria-label="Suggested actions">
-                {thread.jobDescription ? (
-                  hasWork && thread.messages.length > (thread.contextStart ?? 0) && thread.messages.at(-2)?.text === fitRequest ? (
+                {thread.jobDescription && !last?.jobEvidence && prior?.text !== summaryPreview ? (
+                  hasWork && thread.messages.length > (thread.contextStart ?? 0) && prior?.text === fitRequest ? (
                     <button type="button" disabled={busy} onClick={() => send(summaryPreview)}>
                       <AlignLeft size={13} /> Try a new summary
                     </button>
@@ -1309,14 +1336,12 @@ export function Chat({
                     </button>
                   )
                 ) : null}
-                <button type="button" disabled={busy || !ready} onClick={checkPDF}>
-                  <FileCheck2 size={13} /> {pdfCheckTitle}
-                </button>
-                {hasWork && (
+                {hasWork && prior?.text !== readinessRequest && (
                   <button type="button" disabled={busy} onClick={() => send(readinessRequest)}>
                     <Check size={13} /> Ready to send?
                   </button>
                 )}
+                {hasWork && <button type="button" className="mobile" disabled={busy || !ready} onClick={download}>Download</button>}
               </div>
             )}
             <div className="composer">
@@ -1364,6 +1389,7 @@ export function Chat({
                 }
                 onChange={(e) => {
                   setDraft(e.target.value)
+                  rememberAttempt(thread.id)
                   setFailed('')
                   noteHistory('')
                 }}
@@ -1480,11 +1506,11 @@ export function Chat({
                   <button onClick={upload}>
                     <Paperclip /> Import résumé
                   </button>
+                  {ai && <button aria-haspopup="dialog" onClick={settings}><SlidersHorizontal /> Chat settings</button>}
                 </ChatTools>
-                <button className="model" aria-haspopup="dialog" onClick={settings} disabled={busy}>
-                  {ai ? <SlidersHorizontal /> : <MessageCircleQuestion />}
-                  {ai ? 'Chat settings' : 'Chat help'}
-                </button>
+                {!ai && <button className="model" aria-haspopup="dialog" onClick={settings} disabled={busy}>
+                  <MessageCircleQuestion /> Chat help
+                </button>}
                 <span className="grow" />
                 {!ai && !inCoach && !reviewing && (
                   <button
@@ -1517,7 +1543,7 @@ export function Chat({
                     className="send"
                     aria-label="Send message"
                     title="Send message"
-                    disabled={busy || !draft.trim() || excess > 0 || atLimit || staleSelection}
+                    disabled={busy || !draft.trim() || excess > 0 || atLimit || staleSelection || (limited && !editCommand(draft) && !(reviewing && reviewDecision(draft) !== undefined))}
                     onClick={() => send()}
                   >
                     <ArrowUp />

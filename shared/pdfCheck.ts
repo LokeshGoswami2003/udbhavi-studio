@@ -53,6 +53,8 @@ export function pdfCheck(r: Resume, pages: string[], warnings: string[] = []) {
     }
   for (const line of r.summary.split('\n'))
     if (line.trim() && !found(line)) missing.add('Summary · ' + line)
+  for (const line of r.credentials?.split('\n') ?? [])
+    if (line.trim() && !found(line)) missing.add(sectionName(r, 'credentials') + ' · ' + line)
   // Check short skill names as whole terms. "C" is not "C++", and SQL is not MySQL.
   const tokens = (s: string) =>
     s
