@@ -1,5 +1,46 @@
-import { unzipSync, strFromU8 } from 'fflate'
-import { blank, schema, type Resume } from '../shared/resume.ts'
+import { decodeDesign, type PdfDesign } from '../shared/pdfDesign.ts'
+import { bareGithubUrls, linkKey } from '../shared/contact.ts'
+import { maxDocumentPages, schema, type Layout, type Resume, type Project } from '../shared/resume.ts'
+import { chatStream, type ChatControls, type ChatEvent } from '../shared/chat.ts'
+import { scanReader } from './scan.ts'
+import { mapRows, textLines, safeLink, type ImportLine } from './importText.ts'
+export { mapText } from './importText.ts'
+
+function hasExactUrl(source: string, url: string) {
+  const target = url.replace(/\/$/, '')
+  return source.split(/[\s|<>"']+/u).some(
+    (token) =>
+      token
+        .replace(/^[([«]+/, '')
+        .replace(/[.,;)\]»]+$/, '')
+        .replace(/\/$/, '') === target,
+  )
+}
+
+// Keep all valid PDF/DOCX link annotations even when visible text omits the
+// scheme (e.g. bare github.com/user/repo), plus normalized bare github.com paths.
+export function collectLinks(source: string, detected: Iterable<string>) {
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  const seenBase = new Set<string>()
+  const add = (url: string, skipIfBaseExists = false) => {
+    if (!safeLink(url)) return
+    const key = linkKey(url)
+    const base = linkKey(url.split(/[?#]/,1)[0])
+    if (seen.has(key) || (skipIfBaseExists && seenBase.has(base))) return
+    seen.add(key)
+    seenBase.add(base)
+    ordered.push(url)
+  }
+  for (const url of detected) add(url)
+  for (const url of bareGithubUrls(source)) add(url, true)
+  if (ordered.length <= 40) return ordered
+  // Prioritize links that are not already verbatim with scheme in source text.
+  return [
+    ...ordered.filter((url) => !hasExactUrl(source, url)),
+    ...ordered.filter((url) => hasExactUrl(source, url)),
+  ].slice(0, 40)
+}
 // Keep the PDF renderer off the initial onboarding path.
 export async function loadPdf(data: ArrayBuffer) {
   const [{ getDocument, GlobalWorkerOptions }, { default: worker }] = await Promise.all([
@@ -16,14 +57,97 @@ export async function loadPdf(data: ArrayBuffer) {
   }
 }
 
-export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
+export async function renderPreview(resume: Resume, signal: AbortSignal) {
+  const response = await fetch('/api/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify(resume),
+  })
+  if (response.status === 429) throw new Error('Preview is busy. Wait a minute and try again.')
+  if (!response.ok)
+    throw new Error(
+      (await response.json().catch(() => null))?.error ??
+        'Check field lengths and links in Edit, then retry.',
+    )
+  const layout: Layout = JSON.parse(decodeURIComponent(response.headers.get('X-Studio-Layout')!))
+  const blob = await response.blob()
+  return { blob, layout }
+}
+
+async function request(path: string, body: unknown, method: string, chat?: ChatControls) {
   const result = await fetch('/api' + path, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(chat && { Accept: chatStream }) },
     body: JSON.stringify(body),
+    signal: chat?.signal,
   })
-  if (!result.ok) throw new Error((await result.json()).error ?? 'Request failed.')
-  return result.json()
+  if (!result.ok) {
+    const detail = await result.json().catch(() => null)
+    throw Object.assign(new Error(detail?.error ?? 'The server couldn’t complete that request.'), {
+      status: result.status,
+      uncertain: !detail?.error && (result.status===502 || result.status===504),
+    })
+  }
+  return result
+}
+export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
+  return (await request(path, body, method)).json()
+}
+
+export async function sendChat(path: string, body: object, controls: ChatControls): Promise<Project> {
+  try {
+    return await readReply(path,body,controls)
+  } catch (error) {
+    controls.signal?.throwIfAborted()
+    // A broken stream can mean the commit succeeded but the last packet
+    // never arrived. Check the same thread with a read, never a second POST.
+    // An explicit Studio error (including a Kimi timeout) is authoritative.
+    if (error instanceof Error && 'status' in error && !('uncertain' in error && error.uncertain)) throw error
+    if ('turnId' in body && typeof body.turnId === 'string' && 'thread' in body && typeof body.thread === 'string') {
+      controls.progress?.('reconnecting')
+      const timeout = AbortSignal.timeout(5000)
+      const signal = controls.signal ? AbortSignal.any([timeout, controls.signal]) : timeout
+      try {
+        const result = await fetch('/api' + path, { cache:'no-store', signal })
+        if (result.ok) {
+          const project: Project = await result.json()
+          const thread = project.threads.find((t) => t.id === body.thread)
+          if (thread?.messages.some((m) => m.from === 'studio' && m.turnId === body.turnId)) return project
+        }
+      } catch {
+        controls.signal?.throwIfAborted()
+      }
+    }
+    throw new Error('The connection closed before I could confirm the reply. Your message is here to retry.')
+  }
+}
+
+async function readReply(path: string, body: object, controls: ChatControls): Promise<Project> {
+  const response = await request(path, body, 'POST', controls)
+  if (!response.headers.get('content-type')?.startsWith(chatStream)) return response.json()
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      buffer += chunk.value
+      let end: number
+      while ((end = buffer.indexOf('\n')) !== -1) {
+        const event: ChatEvent = JSON.parse(buffer.slice(0, end))
+        buffer = buffer.slice(end + 1)
+        if ('error' in event) throw Object.assign(new Error(event.error), { status: event.status })
+        if ('project' in event) return event.project
+        if ('delta' in event) controls.onDelta?.(event.delta)
+        else if ('resetStream' in event) controls.onResetStream?.()
+        else controls.progress?.(event.stage)
+      }
+    }
+    throw new Error('The connection closed before the reply arrived. Check your résumé before retrying.')
+  } finally {
+    reader.releaseLock()
+  }
 }
 export function download(blob: Blob, name: string) {
   const a = document.createElement('a')
@@ -32,189 +156,89 @@ export function download(blob: Blob, name: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
-export async function extract(file: File) {
+export async function extract(file: File, onPage?: (page: number, total: number, scan?: boolean) => void,
+  signal = new AbortController().signal) {
+  const scans: number[] = []
+  const unreadable: number[] = []
+  if (!file.size) throw new Error('This file is empty. Choose a résumé that contains text.')
   if (file.size > 5 * 1024 * 1024) throw new Error('Choose a file under 5 MB.')
   if (/\.json$/i.test(file.name)) {
-    const parsed = schema.safeParse(JSON.parse(await file.text()))
-    if (!parsed.success) throw new Error('Choose a JSON résumé exported by Udbhavi Studio.')
-    return { resume: parsed.data, source: '', links: [] as string[] }
+    const parsed = schema.safeParse(await file.text().then(text => JSON.parse(text)).catch(() => undefined))
+    if (!parsed.success) throw new Error('We couldn’t open this backup. Choose a résumé backup downloaded from Udbhavi Studio.')
+    return { resume: parsed.data, hasDesign: true, source: '', links: [] as string[], scans, unreadable }
   }
-  let source = ''
+  let design: PdfDesign | undefined
+  const lines: ImportLine[] = []
   const links = new Set<string>()
+  function collect(result: { lines: ImportLine[]; links: string[] }) {
+    for (const row of result.lines) lines.push(row)
+    for (const url of result.links) links.add(url)
+  }
   if (/\.docx$/i.test(file.name)) {
-    const doc = 'word/document.xml'
-    const rels = 'word/_rels/document.xml.rels'
-    let budget = 8000000
-    const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
-      filter: (f) => {
-        if (f.name !== doc && f.name !== rels) return false
-        budget -= f.originalSize
-        if (budget < 0) throw new Error('Document too large.')
-        return true
-      },
-    })
-    const xml = (name: string) =>
-      new DOMParser().parseFromString(strFromU8(files[name]), 'application/xml')
-    if (files[doc])
-      source = Array.from(xml(doc).getElementsByTagNameNS('*', 'p'), (p) =>
-        Array.from(p.getElementsByTagNameNS('*', 't'), (n) => n.textContent).join(''),
-      ).join('\n')
-    if (files[rels])
-      for (const el of xml(rels).querySelectorAll('Relationship')) {
-        const url = el.getAttribute('Target') || ''
-        if (el.getAttribute('Type')?.endsWith('/hyperlink') && /^https?:\/\//i.test(url)) links.add(url)
-      }
-  } else if (/\.pdf$/i.test(file.name)) {
-    const { task, pdf } = await loadPdf(await file.arrayBuffer())
+    const { docxLines } = await import('./importLines.ts')
     try {
-      if (pdf.numPages > 10) throw new Error('Choose a résumé with at most 10 pages.')
-      for (let n = 1; n <= pdf.numPages; n++) {
-        const page = await pdf.getPage(n)
-        const lines: { y: number; parts: { x: number; text: string }[] }[] = []
-        for (const item of (await page.getTextContent()).items) {
-          if (!('str' in item)) continue
-          if (lines.length > 900) throw new Error('Too many lines on one page. Use a simpler file.')
-          const y = item.transform[5]
-          let line = lines.find((l) => Math.abs(l.y - y) < 3)
-          if (!line) {
-            line = { y, parts: [] }
-            lines.push(line)
+      collect(docxLines(new Uint8Array(await file.arrayBuffer())))
+    } catch (error) {
+      if (error instanceof Error && /^(?:Choose|This |No |The document)/i.test(error.message)) throw error
+      throw new Error('We couldn’t read this Word file. Save a new copy as a Word document (.docx) or PDF and try again.')
+    }
+  } else if (/\.pdf$/i.test(file.name)) {
+    const { task, pdf } = await loadPdf(await file.arrayBuffer()).catch((error) => {
+      throw new Error(error?.name === 'PasswordException'
+        ? 'This PDF needs a password. Choose an unlocked copy.'
+        : 'We couldn’t open this PDF. Save a fresh PDF or try a Word file.')
+    })
+    const reader = scanReader(signal)
+    try {
+      if (pdf.numPages > maxDocumentPages) throw new Error('Choose a résumé with at most ' + maxDocumentPages + ' pages.')
+      const info = await pdf
+        .getMetadata()
+        .then((m) => m.info)
+        .catch(() => undefined)
+      design = decodeDesign(info)
+      const { pdfDocumentLines } = await import('./importLines.ts')
+      collect(await pdfDocumentLines(pdf, design, onPage, async page => {
+        signal.throwIfAborted()
+        onPage?.(page.pageNumber, pdf.numPages, true)
+        const timeout = AbortSignal.timeout(60000)
+        const stop = AbortSignal.any([signal, timeout])
+        try {
+          const lines = await Promise.race([
+            reader.read(page),
+            new Promise<never>((_, reject) => stop.addEventListener('abort', () => reject(stop.reason), { once: true })),
+          ])
+          if (lines.some(row => /[a-z]{2}/i.test(row.text))) {
+            scans.push(page.pageNumber)
+            return lines
           }
-          line.parts.push({ x: item.transform[4], text: item.str })
+        } catch {
+          signal.throwIfAborted()
         }
-        const left = Math.min(...lines.map((l) => l.parts[0]?.x ?? Infinity))
-        let previous: { x: number; y: number; text: string } | undefined
-        for (const line of lines.sort((a, b) => b.y - a.y)) {
-          const parts = line.parts.sort((a, b) => a.x - b.x).filter((p) => p.text.trim())
-          const joiner = parts.some((p) => p.text.includes('@')) ? ' | ' : ' '
-          if (!parts.length) continue
-          const x = parts[0].x
-          const text = parts.map((p) => p.text.trim()).join(joiner)
-          const continuation =
-            previous &&
-            Math.abs(previous.x - x) < 1 &&
-            previous.y - line.y < 18 &&
-            !/[.!?]$/.test(previous.text) &&
-            !/^[-•·]/.test(text) &&
-            x > 42 &&
-            x < 59 &&
-            line.y < 710 &&
-            previous.x > left + 8
-          source += (continuation ? ' ' : '\n') + text
-          previous = { x, y: line.y, text }
-        }
-        for (const a of await page.getAnnotations())
-          if (a.url && /^https?:\/\//i.test(a.url)) links.add(a.url)
-      }
+        unreadable.push(page.pageNumber)
+        return []
+      }))
+      signal.throwIfAborted()
     } finally {
+      reader.close()
       await task.destroy()
     }
-  } else if (/\.txt$/i.test(file.name)) source = await file.text()
-  else throw new Error('Choose a PDF, DOCX, TXT or Udbhavi JSON file.')
-  if (source.trim().length < 10)
-    throw new Error('No readable text found. Use a text-based PDF, DOCX or TXT file.')
+  } else if (/\.txt$/i.test(file.name)) {
+    const raw = await file.text()
+    if (raw.length > 30000) throw new Error('Choose a shorter document.')
+    for (const row of textLines(raw)) lines.push(row)
+  } else throw new Error('Choose a PDF, Word document (.docx), text file (.txt) or Studio backup.')
+  const source = lines
+    .map((l) => l.text)
+    .join('\n')
+    .trim()
+  if (source.length < 10)
+    throw new Error(unreadable.length ? 'No readable text found. Try a clearer English scan, a text-based PDF or a Word file.' : 'No readable text found. Try a PDF with selectable text, a Word document or a text file.')
   if (source.length > 30000) throw new Error('Choose a shorter document.')
-  const resume = mapText(source)
-  const extra = [...links].filter(
-    (link) => !source.includes(link.replace(/^https?:\/\//, '').replace(/\/$/, '')),
-  )
   return {
-    resume,
-    source: source.trim(),
-    links: extra.filter((link) => link.length <= 1200).slice(0, 30),
+    scans, unreadable,
+    resume: mapRows(lines, design),
+    hasDesign: !!design,
+    source,
+    links: collectLinks(source, links),
   }
-}
-export function mapText(source: string): Resume {
-  const r = blank()
-  const lines = source
-    .split(/\r?\n/)
-    .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-  let key = 'header'
-  const groups: Record<string, string[]> = { header: [] }
-  for (const s of lines) {
-    const h = s
-      .toLowerCase()
-      .replace(/^(?:[a-z]{1,2} ){2,}[a-z]{1,2}$/g, (m) => m.replaceAll(' ', ''))
-      .replace(/[:\s]+$/, '')
-      .replace(/^(professional|technical|work|selected|relevant|career) /, '')
-    const heading = (
-      {
-        profile: 'summary',
-        objective: 'summary',
-        'about me': 'summary',
-        summary: 'summary',
-        experience: 'experience',
-        employment: 'experience',
-        projects: 'projects',
-        education: 'education',
-        skills: 'skills',
-        technologies: 'skills',
-        'achievements & certifications': 'credentials',
-        'awards & certifications': 'credentials',
-        'achievements and certifications': 'credentials',
-        certifications: 'credentials',
-        awards: 'credentials',
-        achievements: 'credentials',
-        'licenses & certifications': 'credentials',
-        internship: 'experience',
-        certificates: 'credentials',
-        'project experience': 'projects',
-        'academic projects': 'projects',
-        'personal projects': 'projects',
-        'key projects': 'projects',
-        'work history': 'experience',
-        internships: 'experience',
-        'employment history': 'experience',
-        'core competencies': 'skills',
-      } as Record<string, string>
-    )[h]
-    if (typeof heading === 'string') {
-      key = heading
-      groups[key] ??= []
-    } else groups[key].push(s)
-  }
-  const header = groups.header
-  r.name = header.shift() ?? ''
-  if (header.length && !/@|https?:|www\.|\d{5}/i.test(header[0])) r.role = header.shift()!
-  r.contact = header
-    .filter((s) => /@|https?:|www\.|linkedin\.|github\.|\d{5}/i.test(s))
-    .join(' | ')
-    .replace(/\s+•\s+/g, ' | ')
-  r.summary = [...header.filter((s) => !r.contact.includes(s)), ...(groups.summary ?? [])].join(' ')
-  if (groups.credentials) r.credentials = groups.credentials.join('\n')
-  r.skills = groups.skills?.join(' ') ?? ''
-  for (const section of ['experience', 'projects', 'education'] as const) {
-    const rows = groups[section] ?? []
-    for (const row of rows) {
-      const dates = row.match(
-        /(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* )?(?:19|20)\d{2}\s*[-–—]\s*(?:(?:\w{3,9} )?(?:19|20)\d{2}|present|current)$/i,
-      )
-      const last = r[section].at(-1)
-      const projectStart =
-        section === 'projects' &&
-        row.length < 145 &&
-        !/^[-•●·]/.test(row) &&
-        (/\s\|\s/.test(row) ||
-          /\(\s*(?:live|link|demo|code|github|source|website|repo|preview)[^)]{0,16}\s*\)/i.test(row) ||
-          /[-–—] .{0,24}project$/i.test(row))
-      const degree = section === 'education' && /(?:19|20)\d{2}\)?$/.test(row) && !dates
-      if (!last || (dates && dates.index! > 0) || projectStart || degree) {
-        r[section].push({
-          title: row
-            .replace(dates?.[0] ?? '', '')
-            .replace(/^[•●·]\s*/, '')
-            .trim(),
-          dates: dates?.[0] ?? '',
-          subtitle: '',
-          details: '',
-        })
-      } else if (dates && !last.dates) last.dates = row
-      else if (!last.subtitle && !last.details && !/^[-•●·]/.test(row) && row.length < 65)
-        last.subtitle = row
-      else
-        last.details = (last.details + (last.details ? '\n' : '') + row.replace(/^[-•●·]\s*/, '')).trim()
-    }
-  }
-  return r
 }

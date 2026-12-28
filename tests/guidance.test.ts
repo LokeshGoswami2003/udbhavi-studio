@@ -38,20 +38,36 @@ test('guided answers preserve existing fields and adapt to career stage', () => 
   assert.equal(recommend('Graphic Designer'), 'Studio')
   assert.equal(recommend('Registered nurse'), 'Care')
   assert.equal(recommend('Software Developer', true), 'Launch')
+  for (const role of ['Junior developer', 'Junior Data Analyst', 'Entry-level engineer', 'Trainee']) {
+    const start = { ...blank(), role, name: 'Taylor', contact: 't@example.org' }
+    assert.equal(questions(start)[0].id, 'education0', role)
+    assert.equal(questions({ ...start, earlyCareer: false })[0].id, 'experience0')
+    const partial = questions(start)
+      .find((q) => q.id === 'projects0')!
+      .save({ title: 'Campus project' })
+    assert.deepEqual(
+      questions(partial)
+        .find((q) => q.id === 'projects0')
+        ?.fields.map((field) => field.key),
+      ['details'],
+    )
+    assert.equal(
+      questions(partial).some((q) => q.id === 'experience0'),
+      false,
+    )
+  }
 })
 test('formatting commands avoid model calls and use measured layout', async () => {
-  const fail = () => {
-    throw new Error('unexpected AI charge')
-  }
-  const long = { ...sample, experience: [...sample.experience, sample.experience[0]] }
-  const report = await suggest(long, 'Check my layout', [], fail)
+  const long = { ...sample, experience: Array(14).fill(sample.experience[0]) }
+  const report = await suggest(long, 'Check my layout', [])
   assert.match(report.text, /2 pages/)
-  assert.match(report.text, /last page/)
-  const fit = await suggest(long, 'Fit my résumé on one page', [], fail)
+  assert.match(report.text, /\d+ lines/)
+  const fit = await suggest(long, 'Use compact spacing', [])
   assert.equal(fit.impact?.from, 2)
-  assert.equal(fit.impact?.to, 1)
+  assert.equal(fit.impact?.to, 2)
   assert.deepEqual(applyChange(long, fit.change!).experience, long.experience)
-  const already = await suggest(sample, 'Fit my résumé on one page', [], fail)
+  const auto = { ...sample, experience: [...sample.experience, sample.experience[0]] }
+  const already = await suggest(auto, 'Fit my résumé on one page', [])
   assert.equal(already.change, undefined)
   for (const [cmd, field, value] of [
     ['Use the Campus template', 'template', 'Campus'],
@@ -59,7 +75,7 @@ test('formatting commands avoid model calls and use measured layout', async () =
     ['Make headings blue', 'accent', 'Cobalt'],
     ['Use a serif font', 'typeface', 'Serif'],
   ]) {
-    const reply = await suggest(sample, cmd, [], fail)
+    const reply = await suggest(sample, cmd, [])
     assert.deepEqual(reply.change, { field, value })
   }
 })

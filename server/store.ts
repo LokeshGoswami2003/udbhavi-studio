@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { demoThread, sample, type Project, type Resume } from '../shared/resume.ts'
+import { demoThread, sample, type Project, type Resume, type Reply } from '../shared/resume.ts'
 
 export class Problem extends Error {
   status: number
@@ -11,20 +11,30 @@ export class Problem extends Error {
     this.status = status
   }
 }
-export function passwordHash(password: string, salt: string) {
-  return new Promise<Buffer>((resolve, reject) =>
-    scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (e, key) =>
-      e ? reject(e) : resolve(key),
-    ),
-  )
+let hashing = 0
+export async function passwordHash(password: string, salt: string) {
+  if (hashing >= 2) throw new Problem(503, 'Sign-in is busy. Please try again shortly.')
+  hashing++
+  try {
+    return await new Promise<Buffer>((resolve, reject) =>
+      scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (e, key) =>
+        e ? reject(e) : resolve(key),
+      ),
+    )
+  } finally {
+    hashing--
+  }
 }
 export const digest = (s: string) => createHash('sha256').update(s).digest('hex')
 export const lifetime = 7 * 24 * 60 * 60 * 1000
 
 export function openStore(dir: string) {
+  const unlimited = new Set(
+    (process.env.AI_UNLIMITED_USER_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean),
+  )
   if (dir !== ':memory:') mkdirSync(dir, { recursive: true })
   const db = new DatabaseSync(dir === ':memory:' ? dir : join(dir, 'studio.sqlite'))
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;')
+  db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;')
   db.exec(
     [
       'CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,salt TEXT,hash BLOB);',
@@ -32,6 +42,11 @@ export function openStore(dir: string) {
       'CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,owner TEXT REFERENCES users ON DELETE CASCADE,title TEXT,body TEXT,updated INTEGER);',
       'CREATE TABLE IF NOT EXISTS versions(project TEXT REFERENCES projects ON DELETE CASCADE,version INTEGER,reason TEXT,created INTEGER,data TEXT,PRIMARY KEY(project,version));',
       'CREATE TABLE IF NOT EXISTS usage(owner TEXT REFERENCES users ON DELETE CASCADE,day TEXT,count INTEGER,PRIMARY KEY(owner,day));',
+      'CREATE TABLE IF NOT EXISTS daily_attempts(day TEXT PRIMARY KEY,count INTEGER NOT NULL);',
+      'INSERT OR IGNORE INTO daily_attempts(day,count) SELECT day,SUM(count) FROM usage GROUP BY day;',
+      'CREATE INDEX IF NOT EXISTS session_owner ON sessions(owner);',
+      'CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);',
+      'CREATE INDEX IF NOT EXISTS usage_day ON usage(day);',
       'CREATE INDEX IF NOT EXISTS by_owner ON projects(owner,updated);',
     ].join('\n'),
   )
@@ -46,14 +61,33 @@ export function openStore(dir: string) {
       throw e
     }
   }
+  let nextSweep = 0
   function clean() {
-    db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now())
-    db.exec(
-      'DELETE FROM users WHERE email IS NULL AND NOT EXISTS(SELECT 1 FROM sessions WHERE owner=users.id)',
-    )
+    const now = Date.now()
+    if (now < nextSweep) return
+    transaction(() => {
+      db.prepare(
+        'DELETE FROM sessions WHERE token IN (SELECT token FROM sessions WHERE expires<=? ORDER BY expires LIMIT 500)',
+      ).run(now)
+      db.exec(
+        'DELETE FROM users WHERE id IN (SELECT id FROM users WHERE email IS NULL AND NOT EXISTS(SELECT 1 FROM sessions WHERE owner=users.id) LIMIT 50)',
+      )
+    })
+    nextSweep = now + 60000
   }
   clean()
-  function create(owner: string, title: string, resume: Resume, demo = false) {
+  const originals = new WeakMap<Project, string>()
+  function create(
+    owner: string,
+    title: string,
+    resume: Resume,
+    { demo, review, opening, jobDescription }: {
+      demo?: boolean
+      review?: string
+      opening?: Reply
+      jobDescription?: string
+    } = {},
+  ) {
     const p: Project = {
       id: randomUUID(),
       title,
@@ -62,14 +96,27 @@ export function openStore(dir: string) {
       threads: [
         {
           id: randomUUID(),
-          title: demo ? 'Refine summary' : 'New chat',
-          messages: demo ? demoThread() : [],
+          ...(jobDescription && { jobDescription }),
+          title: demo
+            ? 'Refine summary'
+            : opening
+              ? 'Build my résumé'
+              : review
+                ? 'Review draft'
+                : 'New chat',
+          messages: demo
+            ? demoThread()
+            : opening
+              ? [{ from: 'studio', ...opening, base: 1 }]
+              : review
+                ? [{ from: 'studio', text: review }]
+                : [],
         },
       ],
     }
-    if (Number(db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(owner)?.n) >= 30)
-      throw new Problem(409, 'Project limit reached. Remove a project first.')
     transaction(() => {
+      if (Number(db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(owner)?.n) >= 30)
+        throw new Problem(409, 'Résumé limit reached. Remove an old résumé to make room for another.')
       db.prepare('INSERT INTO projects VALUES(?,?,?,?,?)').run(
         p.id,
         owner,
@@ -79,6 +126,7 @@ export function openStore(dir: string) {
       )
       snapshot(p, demo ? 'Sample résumé' : 'Initial draft')
     })
+    originals.set(p, JSON.stringify(p))
     return p
   }
   function snapshot(p: Project, reason: string) {
@@ -91,19 +139,26 @@ export function openStore(dir: string) {
     )
   }
   function save(owner: string, p: Project, reason?: string) {
+    const original = originals.get(p)
+    if (!original) throw new Problem(409, 'Reload your résumé before saving.')
+    const next = reason ? structuredClone(p) : p
+    if (reason) {
+      next.version++
+      for (const t of next.threads)
+        for (const m of t.messages) if (m.change && !m.status) m.status = 'outdated'
+    }
+    // Version alone misses concurrent messages, renames and skips.
+    const body = JSON.stringify(next)
     transaction(() => {
-      if (reason) {
-        p.version++
-        for (const t of p.threads)
-          for (const m of t.messages) if (m.change && !m.status) m.status = 'outdated'
-        snapshot(p, reason)
-      }
       const update = db
-        .prepare('UPDATE projects SET title=?,body=?,updated=? WHERE owner=? AND id=?')
-        .run(p.title, JSON.stringify(p), Date.now(), owner, p.id)
-      if (!update.changes) throw new Problem(404, 'Project not found.')
+        .prepare('UPDATE projects SET title=?,body=?,updated=? WHERE owner=? AND id=? AND body=?')
+        .run(next.title, body, Date.now(), owner, next.id, original)
+      if (!update.changes)
+        throw new Problem(409, 'This project changed. Reload to see the latest version.')
+      if (reason) snapshot(next, reason)
     })
-    return p
+    originals.set(next, body)
+    return next
   }
   function get(owner: string, id: string, version?: number): Project {
     const row = db.prepare('SELECT body FROM projects WHERE owner=? AND id=?').get(owner, id)
@@ -111,6 +166,7 @@ export function openStore(dir: string) {
     const p = JSON.parse(String(row.body)) as Project
     if (version !== undefined && p.version !== version)
       throw new Problem(409, 'This project changed. Reload to see the latest version.')
+    originals.set(p, String(row.body))
     return p
   }
   function session(owner: string, previous: string) {
@@ -125,22 +181,26 @@ export function openStore(dir: string) {
       .get(digest(token), Date.now())?.owner as string | undefined
   }
   function guest() {
-    clean()
     const id = randomUUID()
     db.prepare('INSERT INTO users(id) VALUES(?)').run(id)
-    create(id, 'Product Designer', sample, true)
+    create(id, 'Product Designer', sample, { demo: true })
     return id
   }
   function account(owner: string) {
     return db.prepare('SELECT name,email FROM users WHERE id=? AND email IS NOT NULL').get(owner) ?? null
   }
-  async function register(owner: string, name: string, email: string, password: string) {
+  async function register(owner: string, name: string, email: string, password: string, token: string) {
     const salt = randomBytes(16).toString('hex')
     const hash = await passwordHash(password, salt)
-    const result = db
-      .prepare('UPDATE OR IGNORE users SET name=?,email=?,salt=?,hash=? WHERE id=? AND email IS NULL')
-      .run(name, email, salt, hash, owner)
-    if (!result.changes) throw new Problem(409, 'Cannot register this account. Try signing in.')
+    return transaction(() => {
+      if (identify(token) !== owner)
+        throw new Problem(409, 'Your session changed. Reload before creating an account.')
+      const result = db
+        .prepare('UPDATE OR IGNORE users SET name=?,email=?,salt=?,hash=? WHERE id=? AND email IS NULL')
+        .run(name, email, salt, hash, owner)
+      if (!result.changes) throw new Problem(409, 'Cannot register this account. Try signing in.')
+      return session(owner, token)
+    })
   }
   async function login(email: string, password: string) {
     const record = db.prepare('SELECT id,salt,hash FROM users WHERE email=?').get(email)
@@ -149,20 +209,84 @@ export function openStore(dir: string) {
       throw new Problem(401, 'Incorrect email or password.')
     return String(record.id)
   }
+  function guestWork(owner: string) {
+    if (account(owner)) return []
+    return db
+      .prepare(
+        `SELECT id FROM projects WHERE owner=? AND NOT (
+        title='Product Designer' AND json_extract(body,'$.version')=1
+        AND json_array_length(body,'$.threads')=1
+        AND json_extract(body,'$.threads[0].title')='Refine summary'
+        AND json_extract(body,'$.threads[0].messages')=?
+        AND json_extract(body,'$.threads[0].skipped') IS NULL
+        AND EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé')
+      )`,
+      )
+      .all(owner, JSON.stringify(demoThread()))
+  }
+  function switchAccount(owner: string, previous: string, destination: string, transfer: boolean) {
+    return transaction(() => {
+      if (identify(previous) !== owner || account(owner) || !account(destination))
+        throw new Problem(409, 'Your session changed. Reload before signing in.')
+      const projects = guestWork(owner)
+      if (projects.length && !transfer)
+        throw new Problem(409, 'Confirm that you want to move your guest projects into this account.')
+      const count = Number(
+        db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(destination)?.n,
+      )
+      if (count + projects.length > 30)
+        throw new Problem(
+          409,
+          'These résumés would put your account over the limit. Your guest work is safe. Download a backup or free up space first.',
+        )
+      for (const project of projects)
+        db.prepare('UPDATE projects SET owner=? WHERE owner=? AND id=?').run(
+          destination,
+          owner,
+          project.id,
+        )
+      return session(destination, previous)
+    })
+  }
   function reserve(owner: string) {
     const day = new Date().toISOString().slice(0, 10)
     transaction(() => {
-      const totals = db
-        .prepare(
-          'SELECT SUM(count) AS total,MAX(CASE WHEN owner=? THEN count ELSE 0 END) AS personal FROM usage WHERE day=?',
-        )
-        .get(owner, day)
-      if (Number(totals?.personal) >= 10 || Number(totals?.total) >= 50)
-        throw new Problem(429, 'Daily AI limit reached. The local editor is still available.')
+      const exempt = unlimited.has(owner)
+      if (!exempt) {
+        const personal = db.prepare('SELECT count FROM usage WHERE day=? AND owner=?').get(day, owner)
+        const total = db.prepare('SELECT count FROM daily_attempts WHERE day=?').get(day)
+        if (Number(personal?.count) >= 10 || Number(total?.count) >= 50)
+          throw new Problem(429, 'Daily AI limit reached. You can still edit and download your résumé.')
+      }
+      // Record even a zero so startup never backfills exempt usage into the shared budget.
+      db.prepare(
+        'INSERT INTO daily_attempts VALUES(?,?) ON CONFLICT(day) DO UPDATE SET count=count+excluded.count',
+      ).run(day, exempt ? 0 : 1)
       db.prepare(
         'INSERT INTO usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET count=count+1',
       ).run(owner, day)
     })
+    let refunded = false
+    return () => {
+      if (refunded) return
+      refunded = true
+      db.prepare('UPDATE usage SET count=count-1 WHERE owner=? AND day=? AND count>0').run(owner, day)
+    }
   }
-  return { db, create, save, get, session, identify, guest, account, login, register, reserve }
+  return {
+    db,
+    clean,
+    guestWork,
+    switchAccount,
+    create,
+    save,
+    get,
+    session,
+    identify,
+    guest,
+    account,
+    login,
+    register,
+    reserve,
+  }
 }

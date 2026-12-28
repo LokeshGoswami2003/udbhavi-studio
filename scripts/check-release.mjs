@@ -1,22 +1,36 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, lstatSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 
 const archive = process.argv[2]
-const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)
+// Local packaging includes new source files even before they are staged.
+// Respect the same exclusions as Git so local data and .env stay private.
+const sourceFiles = execFileSync(
+  'git',
+  ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+  {
+    encoding: 'utf8',
+  },
+)
+  .split('\0')
+  .filter(Boolean)
 const blocked =
   /(^|\/)(\.aws|\.data|\.env(?:\..*)?|id_rsa|id_ed25519)(\/|$)|\.(?:pdf|docx|sqlite(?:-wal|-shm)?|db|pem|key|pfx|log|tex)$/i
 const findings = new Set()
-for (const name of tracked) {
-  if (name !== '.env.example' && blocked.test(name)) findings.add('Excluded file tracked in Git')
-  if (!existsSync(name) || /\.(png|webp|jpg)$/.test(name)) continue
+for (const name of sourceFiles) {
+  if (name !== '.env.example' && blocked.test(name)) {
+    findings.add('Excluded file in source tree')
+    continue
+  }
+  if (!existsSync(name) || /\.(png|webp|jpg|ttf|gz|tgz|zip)$/i.test(name) || !lstatSync(name).isFile())
+    continue
   const value = readFileSync(name, 'utf8')
   if (
     /(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|sk-(?:proj-)?[A-Za-z0-9_-]{36,}/.test(
       value,
     )
   )
-    findings.add('Potential secret in a tracked text file')
+    findings.add('Potential secret in a source file')
 }
 const allowed = [
   'PORT',
@@ -25,6 +39,9 @@ const allowed = [
   'AWS_PROFILE',
   'BEDROCK_MODEL_ID',
   'ENABLE_BEDROCK',
+  'KIMI_VISUAL_REVIEW',
+  'STUDIO_TIMINGS',
+  'AI_UNLIMITED_USER_IDS',
   'PUBLIC_ORIGIN',
 ]
 for (const file of ['.env', '.env.example']) {
@@ -49,14 +66,28 @@ if (archive) {
     )
       findings.add('Unexpected file in release archive')
   }
+  const packaged = new Set(entries)
   for (const name of [
+    ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.ts$/.test(name) && existsSync(name)),
     'dist/index.html',
+    'dist/source-sans-LICENSE.txt',
+    'server/fonts/BIZUDPGothic-Regular.ttf',
+    'server/fonts/BIZUDPGothic-Bold.ttf',
+    'server/fonts/BIZUDPGothic-OFL.txt',
+    'server/renderWorker.ts',
+    'server/renderQueue.ts',
+    'server/modelTurn.ts',
+    'server/turnMetrics.ts',
+    'server/conversation.ts',
+    'server/passage.ts',
+    'server/visualReview.ts',
+    'shared/chat.ts',
     'server/index.ts',
     'shared/resume.ts',
     'package-lock.json',
     'package.json',
   ]) {
-    if (!entries.includes(name)) findings.add('Incomplete release archive')
+    if (!packaged.has(name)) findings.add('Incomplete release archive')
   }
 }
 if (findings.size) {

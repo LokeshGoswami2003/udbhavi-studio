@@ -1,117 +1,45 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Upload,
   Check,
-  ChevronRight,
-  FilePlus2,
-  LayoutTemplate,
   LoaderCircle,
-  ShieldCheck,
   Search,
 } from 'lucide-react'
 import { Mark } from './components.tsx'
-import { loadPdf } from './io.ts'
-import { blank, templates, applyChange, labels, type Resume, type Layout } from '../shared/resume.ts'
-import { categories, designs, recommend, type Template, type Category } from '../shared/templates.ts'
+import { useProof } from './DocumentProof.tsx'
+import { blank, templates, withTemplate, sectionName, entryKeys, maxDocumentPages, type Resume } from '../shared/resume.ts'
+import { categories, designs, earlyCareerRole, recommend, type Template, type Category } from '../shared/templates.ts'
 import { questions } from '../shared/guide.ts'
 
 function thumbnail(name: Template) {
   return '/templates/' + name + '.png'
 }
-export function Welcome({
-  upload,
-  scratch,
-  sample,
-  login,
-  browse,
-}: {
-  upload: () => void
-  scratch: () => void
-  sample: () => void
-  login: () => void
-  browse: () => void
-}) {
-  return (
-    <div className="welcome">
-      <div className="welcome-bar">
-        <div className="brand">
-          <Mark size={32} />
-          <span>Udbhavi</span>
-        </div>
-        <div className="grow" />
-        <button className="outline" onClick={login}>
-          Sign in
-        </button>
-      </div>
-      <div className="welcome-body">
-        <div className="intro">
-          <h1>
-            Let’s build your
-            <br />
-            <em>résumé.</em>
-          </h1>
-          <p>
-            Bring an existing draft or start with a few questions. Review every edit as it appears on the
-            page.
-          </p>
-          <div className="start-options">
-            <button onClick={upload}>
-              <i>
-                <Upload />
-              </i>
-              <span>
-                Import a résumé<small>PDF, DOCX, TXT or Studio JSON</small>
-              </span>
-              <ArrowRight />
-            </button>
-            <button onClick={scratch}>
-              <i>
-                <FilePlus2 />
-              </i>
-              <span>
-                Start from scratch<small>Tell us about your background</small>
-              </span>
-              <ArrowRight />
-            </button>
-            <button onClick={browse}>
-              <i>
-                <LayoutTemplate />
-              </i>
-              <span>
-                Browse templates<small>{templates.length} layouts for different careers</small>
-              </span>
-              <ArrowRight />
-            </button>
-          </div>
-          <button className="try" onClick={sample}>
-            Explore sample <ChevronRight />
-          </button>
-        </div>
-        <div className="showcase" aria-hidden="true">
-          <div className="papers">
-            {(['Modern', 'Studio', 'Editorial'] as Template[]).map((t) => (
-              <img src={thumbnail(t)} key={t} alt="" />
-            ))}
-          </div>
-          <div className="showcase-caption">
-            <ShieldCheck /> Your original file stays on your device.
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+type GalleryProps = {
+  reviewing?: boolean
+  source: Resume
+  busy: boolean
+  start?: boolean
+  showDraft?: boolean
+  apply: (r: Resume) => void
 }
-
-type GalleryProps = { source: Resume; busy: boolean; start?: boolean; apply: (r: Resume) => void }
-export function Gallery({ source, busy, start, apply }: GalleryProps) {
+export function Gallery({ source, busy, start, showDraft, apply, reviewing }: GalleryProps) {
   const [category, filter] = useState<Category>('All')
   const [query, search] = useState('')
   const [selection, pick] = useState<Template>(source.template)
-  const [proof, setProof] = useState<{ canvas: HTMLCanvasElement; layout: Layout; template: Template }>()
-  const [error, setError] = useState('')
+  const [showPage, setShowPage] = useState(false)
   const holder = useRef<HTMLDivElement>(null)
-  const personalize = !start && Boolean(source.name || source.experience.length || source.summary)
+  const personalize =
+    (!start || showDraft) &&
+    Boolean(
+      source.name ||
+      source.contact ||
+      entryKeys(source).some((key) => source[key]?.length) ||
+      source.summary ||
+      source.skills ||
+      source.role ||
+      source.credentials,
+    )
   const choices = templates.filter(
     (t) =>
       (category === 'All' || designs[t].groups.includes(category)) &&
@@ -119,54 +47,26 @@ export function Gallery({ source, busy, start, apply }: GalleryProps) {
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   )
-  const draft = (t: Template) =>
-    t === source.template ? source : applyChange(source, { field: 'template', value: t })
-  useEffect(() => {
-    if (!personalize) return
-    const controller = new AbortController()
-    const signal = controller.signal
-    setError('')
-    setProof(undefined)
-    async function render() {
-      const res = await fetch('/api/preview', {
-        signal,
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft(selection)),
-      })
-      if (!res.ok) throw new Error('Unable to preview. Please try again.')
-      const layout: Layout = JSON.parse(decodeURIComponent(res.headers.get('X-Studio-Layout')!))
-      const { task, pdf } = await loadPdf(await res.arrayBuffer())
-      try {
-        const page = await pdf.getPage(1)
-        const canvas = document.createElement('canvas')
-        const viewport = page.getViewport({ scale: 1.45 })
-        canvas.width = viewport.width
-        canvas.height = viewport.height
-        await page.render({ canvas, viewport }).promise
-        if (!signal.aborted) setProof({ canvas, layout, template: selection })
-      } finally {
-        await task.destroy()
-      }
-    }
-    const timer = setTimeout(
-      () =>
-        render().catch(() => {
-          if (!signal.aborted) setError('Preview failed. Try another layout or retry shortly.')
-        }),
-      130,
-    )
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [selection, source, personalize])
+  const draft = (t: Template) => withTemplate(source, t)
+  const review = useMemo(
+    () => (personalize ? draft(selection) : undefined),
+    [source, selection, personalize],
+  )
+  const { proof, error, retry, loading } = useProof(review)
   useEffect(() => {
     if (holder.current && proof) holder.current.replaceChildren(proof.canvas)
-  }, [proof])
+  }, [proof, error])
   const active = designs[selection]
+  const visibleSections =
+    personalize && proof?.template === selection ? proof.layout.sectionNames : undefined
+  // Show the substantive differences even when several designs open with a summary.
+  const sequence =
+    visibleSections
+      ?.filter((name) => name !== sectionName(source, 'summary'))
+      .slice(0, 2)
+      .join(' → ') || active.forWhom
   return (
-    <div className="gallery">
+    <div className={'gallery' + (showPage ? ' showing-page' : '')}>
       <div className="catalog">
         <div className="find">
           <Search />
@@ -193,7 +93,7 @@ export function Gallery({ source, busy, start, apply }: GalleryProps) {
               aria-pressed={selection === t}
               onClick={() => pick(t)}
             >
-              <span className={'tint ' + designs[t].accent}>
+              <span className="tint Ink">
                 <img src={thumbnail(t)} alt="" />
                 {selection === t && (
                   <i>
@@ -226,7 +126,12 @@ export function Gallery({ source, busy, start, apply }: GalleryProps) {
           {!personalize ? (
             <img src={thumbnail(selection)} alt={selection + ' sample'} />
           ) : error ? (
-            <p>{error}</p>
+            <div>
+              <p>{error}</p>
+              <button className="outline" onClick={retry}>
+                Retry preview
+              </button>
+            </div>
           ) : proof?.template === selection ? (
             <div ref={holder} aria-label="First page of your draft" />
           ) : (
@@ -237,23 +142,37 @@ export function Gallery({ source, busy, start, apply }: GalleryProps) {
           <div>
             <h3>{selection}</h3>
             <small>
+              {reviewing ? 'Includes suggested changes · ' : ''}
               {personalize
-                ? proof?.template === selection
-                  ? 'Your preview · ' +
-                    proof.layout.pages +
-                    ' ' +
-                    (proof.layout.pages === 1 ? 'page' : 'pages')
-                  : 'Rendering…'
-                : 'Sample preview'}{' '}
-              · {labels[selection === source.template && source.lead ? source.lead : active.order[0]]}{' '}
-              first
+                ? error
+                  ? 'Preview unavailable'
+                  : proof?.template === selection
+                    ? 'Your preview · ' +
+                      proof.layout.pages +
+                      ' ' +
+                      (proof.layout.pages === 1 ? 'page' : 'pages')
+                    : 'Preparing preview…'
+                : 'Sample preview'}
+              {sequence && <span className="section-sequence">{sequence}</span>}
             </small>
           </div>
+          <button
+            className="outline show-proof"
+            aria-pressed={showPage}
+            onClick={() => setShowPage(!showPage)}
+          >
+            {showPage ? 'All layouts' : 'View page'}
+          </button>
           <button
             className="primary"
             disabled={
               busy ||
-              (personalize && (!proof || proof.template !== selection || proof.layout.pages > 12))
+              (personalize &&
+                (loading ||
+                  !!error ||
+                  !proof ||
+                  proof.template !== selection ||
+                  proof.layout.pages > maxDocumentPages))
             }
             onClick={() => apply(draft(selection))}
           >
@@ -267,31 +186,41 @@ export function Gallery({ source, busy, start, apply }: GalleryProps) {
 
 export function StartForm({
   initial,
+  notes,
+  signedIn,
   busy,
   create,
   browse,
+  upload,
 }: {
   initial?: Template
+  upload: (template?: Template) => void
+  notes?: (seed: Resume, locked: boolean) => void
+  signedIn: boolean
   busy: boolean
-  create: (title: string, r: Resume) => void
-  browse: () => void
+  create: (title: string, r: Resume, chat?: boolean) => void
+  browse: (template: Template) => void
 }) {
   const [role, setRole] = useState('')
   const [name, setName] = useState('')
-  const [early, setEarly] = useState(true)
+  const [stage, setEarly] = useState<boolean>()
+  const early = stage ?? earlyCareerRole(role)
   const suggested = initial ?? recommend(role, early)
+  const seed = (): Resume => ({
+    ...blank(),
+    name: name.trim(),
+    role: role.trim(),
+    ...(notes && !initial
+      ? { structure: { header: 'Open', sections: 'Stacked', entries: 'Stacked' } as const }
+      : { template: suggested }),
+    earlyCareer: early,
+  })
   return (
     <form
       className="start-form"
       onSubmit={(e) => {
         e.preventDefault()
-        create(role.trim() || 'My résumé', {
-          ...blank(),
-          name: name.trim(),
-          role: role.trim(),
-          template: suggested,
-          earlyCareer: early,
-        })
+        create(role.trim() || 'My résumé', seed())
       }}
     >
       <p>Start with what you know. You can skip details and add them later.</p>
@@ -299,7 +228,7 @@ export function StartForm({
         Your name
         <input
           maxLength={120}
-          placeholder="Full name"
+          name="applicant" autoComplete="name" placeholder="Full name…"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -308,37 +237,63 @@ export function StartForm({
         Target role
         <input
           maxLength={72}
-          placeholder="e.g. Graphic designer"
+          name="target" autoComplete="organization-title" placeholder="e.g. Graphic designer…"
           value={role}
           onChange={(e) => setRole(e.target.value)}
         />
       </label>
       <div className="stage">
-        {['Student or fresher', 'Experienced'].map((s, i) => (
+        {['Student or just starting out', 'Experienced'].map((s, i) => (
           <button
             key={s}
             type="button"
-            aria-pressed={early === (i === 0)}
+            aria-pressed={(stage ?? (early ? true : undefined)) === (i === 0)}
             onClick={() => setEarly(i === 0)}
           >
             {s}
           </button>
         ))}
       </div>
-      <div className="suggested">
-        <img src={thumbnail(suggested)} alt="" />
-        <div>
-          <small>{initial ? 'Your choice' : 'Suggested template'}</small>
-          <b>{suggested}</b>
+      {notes && !initial ? (
+        <div className="auto-layout">
+          <span>Decide on the layout later</span>
+          <button type="button" className="quiet" onClick={() => browse(suggested)}>Choose a template</button>
         </div>
-        <span className="grow" />
-        <button type="button" onClick={browse}>
-          Change
+      ) : (
+        <div className="suggested">
+          <img src={thumbnail(suggested)} width="45" height="64" alt="" />
+          <div>
+            <small>{initial ? 'Your choice' : 'Suggested template'}</small>
+            <b>{suggested}</b>
+          </div>
+          <span className="grow" />
+          <button type="button" onClick={() => browse(suggested)}>Change</button>
+        </div>
+      )}
+      <div className="start-methods">
+        <button
+          className="primary"
+          type="button"
+          disabled={busy}
+          onClick={() => create(role.trim() || 'My résumé', seed(), true)}
+        >
+          Start with chat <ArrowRight />
+        </button>
+        <button type="submit" className="outline" disabled={busy}>
+          Fill in a form
         </button>
       </div>
-      <button className="primary" disabled={busy}>
-        Create résumé <ArrowRight />
-      </button>
+      <small>
+        {notes
+          ? 'Kimi asks one question at a time.' + (signedIn ? '' : ' Sign in to chat.') + ' The form works without AI.'
+          : 'Chat walks you through one question at a time. You can also fill in your details yourself.'}
+      </small>
+      <div className="other-starts">
+        {notes && <button type="button" disabled={busy} onClick={() => notes(seed(), !!initial)}>Start from rough notes</button>}
+        <button type="button" disabled={busy} onClick={() => upload(initial ?? (notes ? undefined : suggested))}>
+          <Upload /> {initial || !notes ? 'Import into ' + suggested : 'Import a résumé'}
+        </button>
+      </div>
     </form>
   )
 }
@@ -347,14 +302,16 @@ export function Guide({
   r,
   save,
   finish,
+  skipped,
   busy,
 }: {
   r: Resume
   save: (next: Resume) => Promise<boolean>
-  finish: () => void
+  finish: (skips: string[]) => void
+  skipped: string[]
   busy: boolean
 }) {
-  const [skips, skip] = useState<string[]>([])
+  const [skips, skip] = useState<string[]>(skipped)
   const [issue, show] = useState('')
   const remaining = questions(r).filter((q) => !skips.includes(q.id))
   const item = remaining[0]
@@ -365,7 +322,7 @@ export function Guide({
         <h2>Ready for a read-through</h2>
         <p>Check dates and contact information in the preview. You can always add more in Edit.</p>
         {questions(r).length > 0 && <button onClick={() => skip([])}>Revisit skipped questions</button>}
-        <button className="primary" onClick={finish}>
+        <button className="primary" disabled={busy} onClick={() => finish(skips)}>
           Return to chat
         </button>
       </div>
@@ -373,7 +330,7 @@ export function Guide({
   return (
     <form
       className="guide"
-      key={item.id}
+      key={item.id + ':' + item.fields.map((field) => field.key).join(',')}
       onSubmit={async (e) => {
         e.preventDefault()
         const answers = Object.fromEntries(
@@ -384,15 +341,13 @@ export function Guide({
           return
         }
         show('')
-        const next = item.save(answers)
-        if ((await save(next)) && questions(next).some((q) => q.id === item.id))
-          skip((prev) => [...prev, item.id])
+        await save(item.save(answers))
       }}
     >
       <div className="guide-title">
         <Mark size={23} />
         Profile guide <span className="grow" />
-        <button type="button" onClick={finish}>
+        <button type="button" disabled={busy} onClick={() => finish(skips)}>
           Close
         </button>
       </div>
@@ -429,7 +384,7 @@ export function Guide({
         </button>
       </div>
       <small>
-        Answers are saved directly to this project. You can restore earlier versions from History.
+        Your answers are saved to this résumé. You can go back to an earlier copy in Past versions.
       </small>
     </form>
   )

@@ -1,12 +1,42 @@
+import { forgetsJob, resetsChat } from './conversation.ts'
 import express, { type Request, type Response, type NextFunction } from 'express'
+import { resolve } from 'node:path'
+import { Readable } from 'node:stream'
+import { sameContent } from './quality.ts'
 import { randomUUID } from 'node:crypto'
 import helmet from 'helmet'
 import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
-import { blank, labels, schema, readField, applyChange, type Project } from '../shared/resume.ts'
+import {
+  chatFull,
+  designRequest,
+  maxCoachingNote,
+  chatStream,
+  editShortcut,
+  maxThreads,
+  type ChatEvent,
+  type ChatStage,
+} from '../shared/chat.ts'
+import {
+  unansweredRequest,
+  blank,
+  labels,
+  schema,
+  readField,
+  applyChange,
+  entryKeys,
+  recoveryFields,
+  recoverField,
+  type Resume,
+  type Project,
+} from '../shared/resume.ts'
+import { activeCoaching, pendingCoachIndex } from '../shared/coaching.ts'
+import { startCoaching, continueCoaching } from './coaching.ts'
 import { Problem, openStore, lifetime, digest } from './store.ts'
-import { suggest } from './orchestrator.ts'
-import { compose } from './pdf.ts'
+import type { Generate } from './assistant.ts'
+import { draftResume, suggest } from './orchestrator.ts'
+import { compose, recentLayouts } from './renderQueue.ts'
+import { trackWork } from './turnMetrics.ts'
 
 const title = z.string().trim().min(1).max(72)
 const credentials = z.object({
@@ -14,32 +44,67 @@ const credentials = z.object({
   password: z.string().min(12).max(128),
 })
 const id = z.uuid()
+function eventLine(event: ChatEvent) {
+  return JSON.stringify(event) + '\n'
+}
 const version = z.number().int().positive()
+const threadRef = { thread: id, revision: z.int().nonnegative() }
+const countEntries = (r: Resume) => entryKeys(r).reduce((n, k) => n + (r[k]?.length ?? 0), 0)
 const intent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rename'), title }),
-  z.object({ type: z.literal('thread') }),
+  z.object({ type: z.literal('thread'), continuation: z.object(threadRef).optional() }),
+  z.object({ type: z.literal('coachingNote'), ...threadRef, note: z.string().trim().max(maxCoachingNote) }),
+  z.object({ type: z.literal('renameThread'), ...threadRef, title }),
+  z.object({ type: z.literal('deleteThread'), ...threadRef }),
+  z.object({
+    type: z.literal('target'),
+    ...threadRef,
+    jobDescription: z.string().trim().max(12000),
+    copyTitle: title.optional(),
+  }),
+  z.object({
+    type: z.literal('guide'),
+    thread: id,
+    revision: threadRef.revision.optional(),
+    skipped: z.array(z.string().max(32)).max(60),
+  }),
   z.object({ type: z.literal('save'), resume: schema }),
-  z.object({ type: z.literal('restore'), target: version }),
+  z.object({ type: z.literal('restore'), target: version, field: z.enum(recoveryFields).optional() }),
+  z.object({ type: z.literal('reverseEdit'), ...threadRef, direction: z.enum(['undo', 'redo']) }),
   z.object({
     type: z.literal('reply'),
     thread: id,
+    revision: threadRef.revision.optional(),
     index: z.number().int().nonnegative(),
     accept: z.boolean(),
   }),
   z.object({
     type: z.literal('chat'),
     thread: id,
-    text: z.string().trim().min(1).max(3500),
-    pages: z.number().int().min(1).max(200),
+    turnId: id.optional(),
+    allowImages: z.boolean().optional(),
+    revision: z.int().nonnegative().optional(),
+    text: z.string().trim().min(1).max(8000),
+    pages: z.number().int().min(1).max(200).optional(),
     ai: z.boolean(),
+    tool: z.literal('bullet').optional(),
+    direct: z.boolean().optional(),
   }),
 ])
-export function buildApp(dir: string, dev = false) {
+export function buildApp(dir: string, dev = false, model?: Generate) {
+  const origin = process.env.PUBLIC_ORIGIN
+  if (
+    origin &&
+    (!URL.canParse(origin) || !origin.startsWith('https://') || new URL(origin).origin !== origin)
+  )
+    throw new Error('PUBLIC_ORIGIN must be a canonical HTTPS origin without a path or trailing slash.')
   const store = openStore(dir)
   const app = express()
-  const secure = Boolean(process.env.PUBLIC_ORIGIN)
+  const secure = Boolean(origin)
   const cookie = secure ? '__Host-studio' : 'studio'
   const bedrock = process.env.ENABLE_BEDROCK === 'true'
+  const activeChats = new Map<string, AbortController>()
+  const previews = recentLayouts()
   const limiter = (limit: number) =>
     rateLimit({
       windowMs: 60000,
@@ -63,16 +128,33 @@ export function buildApp(dir: string, dev = false) {
       strictTransportSecurity: secure ? undefined : false,
     }),
   )
+  // Use a dedicated same-origin OCR worker. Only that worker needs WebAssembly.
+  for (const [name, asset] of Object.entries({
+    'worker.min.js': 'tesseract.js/dist/worker.min.js',
+    'core.js': 'tesseract.js-core/tesseract-core-lstm.wasm.js',
+    'eng.traineddata.gz': '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+    'worker.min.js.LICENSE.txt': 'tesseract.js/dist/worker.min.js.LICENSE.txt',
+    'LICENSE.txt': 'tesseract.js-core/LICENSE',
+  })) {
+    app.get('/reader/' + name, (_, res) => {
+      if (name === 'worker.min.js')
+        res.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+      res.sendFile(resolve(import.meta.dirname, '../node_modules', asset), { maxAge: '1d' })
+    })
+  }
   app.get('/health', (_, res) => {
     store.db.prepare('SELECT 1').get()
     res.json({ status: 'ok' })
   })
   const api = express.Router()
   app.use('/api', api)
+  const guests = limiter(20)
   api.use(limiter(240))
   api.use((req, res, next) => {
+    res.locals.requestId = randomUUID()
+    res.set('X-Request-ID', res.locals.requestId)
     res.set('Cache-Control', 'no-store')
-    const expected = process.env.PUBLIC_ORIGIN || 'http://' + req.headers.host
+    const expected = origin || 'http://' + req.headers.host
     if (!secure && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? ''))
       throw new Problem(403, 'Invalid host.')
     if (
@@ -88,9 +170,9 @@ export function buildApp(dir: string, dev = false) {
         .map((s) => s.trim())
         .find((s) => s.startsWith(cookie + '='))
         ?.slice(cookie.length + 1) || ''
-    let owner = store.identify(token)
-    res.locals.signIn = (id: string) =>
-      res.cookie(cookie, store.session(id, token), {
+    const owner = store.identify(token)
+    res.locals.signIn = (session: string) =>
+      res.cookie(cookie, session, {
         httpOnly: true,
         sameSite: 'lax',
         secure,
@@ -98,42 +180,124 @@ export function buildApp(dir: string, dev = false) {
         maxAge: lifetime,
       })
     if (!owner && req.path === '/session' && req.method === 'GET') {
-      owner = store.guest()
-      res.locals.signIn(owner)
+      return guests(req, res, (error) => {
+        if (error) return next(error)
+        const guest = store.guest()
+        res.locals.signIn(store.session(guest, token))
+        res.locals.owner = guest
+        next()
+      })
     }
     if (!owner) throw new Problem(401, 'Session expired. Reload to sign in.')
     res.locals.owner = owner
     res.locals.token = token
     next()
   })
-  api.use(express.json({ limit: '160kb' }))
-  api.get('/session', (_, res) => {
-    const { owner } = res.locals
-    res.json({
+  api.use(express.json({ limit: '384kb' }))
+  function sessionFor(owner: string) {
+    return {
       account: store.account(owner),
+      guestProjects: store.guestWork(owner).length,
       bedrock,
+      visualReview: bedrock && process.env.KIMI_VISUAL_REVIEW !== 'false',
       projects: store.db
-        .prepare('SELECT id,title FROM projects WHERE owner=? ORDER BY updated DESC')
+        .prepare(`SELECT id,title,updated,json_extract(body,'$.version') AS version,
+          json_extract(body,'$.resume.role') AS role, json_array_length(body,'$.threads') AS chats,
+          (SELECT json_extract(t.value,'$.id') FROM json_each(body,'$.threads') t
+            WHERE EXISTS (SELECT 1 FROM json_each(t.value,'$.messages') m
+              WHERE json_extract(m.value,'$.base')=json_extract(body,'$.version')
+              AND json_extract(m.value,'$.change') IS NOT NULL AND json_extract(m.value,'$.status') IS NULL)
+            LIMIT 1) AS reviewThread,
+          EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé') AS sample
+          FROM projects WHERE owner=? ORDER BY updated DESC, rowid DESC`)
         .all(owner),
+    }
+  }
+  api.get('/session', (_, res) => res.json(sessionFor(res.locals.owner)))
+  const clearSession = (res: Response) =>
+    res.clearCookie(cookie, { path: '/', secure, httpOnly: true, sameSite: 'lax' })
+  api.get('/account/export', limiter(3), (req, res) => {
+    const { owner } = res.locals
+    const account = store.account(owner)
+    if (!account) throw new Problem(403, 'Sign in to export account data.')
+    // Bound memory to a single project or snapshot and honor response backpressure.
+    async function* archive() {
+      yield '{"account":' + JSON.stringify(account) + ',"projects":['
+      let comma = ''
+      for (const { id } of store.db.prepare('SELECT id FROM projects WHERE owner=?').all(owner)) {
+        const project = store.db
+          .prepare('SELECT body FROM projects WHERE owner=? AND id=?')
+          .get(owner, id)
+        if (!project) continue
+        yield comma + String(project.body)
+        comma = ','
+      }
+      yield '],"versions":['
+      comma = ''
+      // Never leave a SQLite cursor open across a slow network write.
+      for (const { id, latest } of store.db
+        .prepare("SELECT id,json_extract(body,'$.version') AS latest FROM projects WHERE owner=?")
+        .all(owner)) {
+        const read = store.db.prepare(
+          'SELECT project,version,reason,created,data FROM versions JOIN projects ON project=projects.id WHERE owner=? AND project=? AND version=?',
+        )
+        for (let n = 1; n <= Number(latest); n++) {
+          const version = read.get(owner, id, n)
+          if (!version) break
+          yield comma + JSON.stringify({ ...version, data: JSON.parse(String(version.data)) })
+          comma = ','
+        }
+      }
+      yield (
+        '],"usage":' +
+        JSON.stringify(store.db.prepare('SELECT day,count FROM usage WHERE owner=?').all(owner)) +
+        '}'
+      )
+    }
+    res.attachment('udbhavi-account.json').type('application/json')
+    const stream = Readable.from(archive())
+    res.on('close', () => stream.destroy())
+    stream.on('error', () => {
+      console.error(JSON.stringify({ requestId: res.locals.requestId, event: 'export_failed' }))
+      res.destroy()
     })
+    stream.pipe(res)
+  })
+  api.delete('/account', limiter(4), async (req, res) => {
+    const { owner, token } = res.locals
+    const account = store.account(owner)
+    if (!account) throw new Problem(403, 'Sign in first.')
+    const { password } = credentials.pick({ password: true }).parse(req.body)
+    if (
+      (await store.login(String(account.email), password)) !== owner ||
+      store.identify(token) !== owner
+    )
+      throw new Problem(401, 'Sign in again.')
+    store.db.prepare('DELETE FROM users WHERE id=?').run(owner)
+    previews.forget(owner)
+    clearSession(res)
+    res.json({ ok: true })
   })
   api.post('/account/:action', limiter(8), async (req, res) => {
     const { owner, token, signIn } = res.locals
     switch (req.params.action) {
       case 'signup': {
         const { name, email, password } = credentials.extend({ name: title }).parse(req.body)
-        await store.register(owner, name, email, password)
-        signIn(owner)
-        break
+        signIn(await store.register(owner, name, email, password, token))
+        return res.json({ok: true, session: sessionFor(owner)})
       }
       case 'login': {
-        const { email, password } = credentials.parse(req.body)
-        signIn(await store.login(email, password))
-        break
+        const { email, password, transfer } = credentials
+          .extend({ transfer: z.boolean().default(false) })
+          .parse(req.body)
+        const destination = await store.login(email, password)
+        signIn(store.switchAccount(owner, token, destination, transfer))
+        return res.json({ok: true, session: sessionFor(destination)})
       }
       case 'logout':
+        previews.forget(owner)
         store.db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token))
-        res.clearCookie(cookie, { path: '/' })
+        clearSession(res)
         break
       default:
         throw new Problem(404, 'Unknown action.')
@@ -141,13 +305,91 @@ export function buildApp(dir: string, dev = false) {
     res.json({ ok: true })
   })
   api.post('/preview', limiter(90), async (req, res) => {
-    const { pdf, layout } = await compose(schema.parse(req.body))
-    res.set('X-Studio-Layout', encodeURIComponent(JSON.stringify(layout)))
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    const resume = schema.parse(req.body)
+    const { pdf, layout } = await trackWork('preview', controller.signal, () =>
+      compose(resume, controller.signal),
+    )
+    previews.remember(res.locals.owner, resume, layout)
+    res.set('X-Studio-Layout', encodeURIComponent(JSON.stringify({ ...layout, pagePlans: undefined })))
     res.type('application/pdf').send(pdf)
   })
+  const checkAccess = (owner: string) => {
+    if (!bedrock) throw new Problem(403, 'Kimi is unavailable here. You can still use Edit.')
+    if (!store.account(owner)) throw new Problem(403, 'Sign in to chat with Kimi.')
+  }
+  const reserve = (owner: string) => () => {
+    checkAccess(owner)
+    return store.reserve(owner)
+  }
+  api.post('/design', limiter(6), async (req, res) => {
+    const { resume } = z.object({ resume: schema }).strict().parse(req.body)
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    checkAccess(res.locals.owner)
+    try {
+      const reply = await trackWork('draft', controller.signal, () =>
+        suggest(resume, designRequest, [], reserve(res.locals.owner), model, {
+          allowImages: false, signal: controller.signal,
+        }))
+      if (!reply.designOnly || !reply.change) throw new Problem(422, reply.text)
+      res.json({ resume: applyChange(resume, reply.change), text: reply.text })
+    } catch (error) {
+      if (error instanceof Problem) throw error
+      throw new Problem(422, 'I couldn’t fit this layout. Your text is unchanged. Try again or keep this design.')
+    }
+  })
+  api.post('/draft', limiter(6), async (req, res) => {
+    const { allowImages, ...input } = z
+      .object({
+        mode: z.enum(['draft', 'import']),
+        composeLayout: z.boolean().optional(),
+        allowImages: z.boolean().optional(),
+        text: z.string().trim().min(1).max(24000),
+        links: z
+          .array(z.url({ protocol: /^https?$/ }).max(1200))
+          .max(40)
+          .optional(),
+        resume: schema,
+      })
+      .strict()
+      .parse(req.body)
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    try {
+      res.json(
+        await trackWork('draft', controller.signal, () =>
+          draftResume(input, reserve(res.locals.owner), model, {
+            signal: controller.signal,
+            allowImages,
+          }),
+        ),
+      )
+    } catch (error) {
+      if (error instanceof Problem) throw error
+      throw new Problem(
+        422,
+        'Kimi could not verify this draft. The original is still available. Try shorter notes or check the fields yourself.',
+      )
+    }
+  })
   api.post('/projects', (req, res) => {
-    const data = z.object({ title, resume: schema.optional() }).parse(req.body)
-    res.json(store.create(res.locals.owner, data.title, data.resume ?? blank()))
+    const data = z
+      .object({
+        title,
+        resume: schema.optional(),
+        review: z.string().trim().max(2500).optional(),
+        coach: z.boolean().optional(),
+      })
+      .parse(req.body)
+    const r = data.resume ?? blank()
+    res.json(
+      store.create(res.locals.owner, data.title, r, {
+        review: data.review,
+        opening: data.coach && !bedrock ? startCoaching(r) : undefined,
+      }),
+    )
   })
   const project = (req: Request, res: Response) => store.get(res.locals.owner, id.parse(req.params.id))
   api.get('/projects/:id', (req, res) => res.json(project(req, res)))
@@ -159,6 +401,16 @@ export function buildApp(dir: string, dev = false) {
         .all(p.id),
     )
   })
+  function savedResume(p: Project, target: number) {
+    const row = store.db
+      .prepare('SELECT data FROM versions WHERE project=? AND version=?')
+      .get(p.id, target)
+    if (!row) throw new Problem(404, 'Version not found.')
+    return schema.parse(JSON.parse(String(row.data)))
+  }
+  api.get('/projects/:id/history/:version', (req, res) => {
+    res.json(savedResume(project(req, res), version.parse(Number(req.params.version))))
+  })
   api.delete('/projects/:id', (req, res) => {
     const p = project(req, res)
     if (
@@ -166,48 +418,162 @@ export function buildApp(dir: string, dev = false) {
         store.db.prepare('SELECT COUNT(*) AS n FROM projects WHERE owner=?').get(res.locals.owner)?.n,
       ) < 2
     )
-      throw new Problem(409, 'Create another project before deleting this one.')
+      throw new Problem(409, 'Create another résumé before deleting this one.')
     store.db.prepare('DELETE FROM projects WHERE id=? AND owner=?').run(p.id, res.locals.owner)
+    previews.forget(res.locals.owner)
     res.json({ ok: true })
   })
   api.post('/projects/:id', async (req, res) => {
     const { owner } = res.locals
     const action = intent.parse(req.body)
+    const streaming = action.type === 'chat' && action.ai && req.get('Accept') === chatStream
     const base = version.parse(req.body.version)
-    let p = store.get(owner, id.parse(req.params.id), base)
+    let p = store.get(owner, id.parse(req.params.id), action.type === 'chat' ? undefined : base)
     let reason: string | undefined
     const thread = (p: Project, key: string) => {
       const t = p.threads.find((t) => t.id === key)
-      if (!t) throw new Problem(404, 'Chat not found.')
+      if (!t) throw new Problem(409, 'The list of chats changed. Load the latest version to continue.')
       return t
     }
+    const editableThread = (ref: { thread: string; revision?: number }) => {
+      const t = thread(p, ref.thread)
+      if (ref.revision !== undefined && ref.revision !== (t.revision ?? 0))
+        throw new Problem(409, 'This conversation changed. Reload before continuing.')
+      if (activeChats.has(t.id))
+        throw new Problem(409, 'A reply is in progress in this chat. Try again when it finishes.')
+      return t
+    }
+    const newChat = () => ({ id: randomUUID(), title: 'New chat', messages: [] })
     switch (action.type) {
       case 'rename':
         p.title = action.title
         break
-      case 'thread':
-        if (p.threads.length >= 30) throw new Problem(409, 'Chat limit reached. Create another project.')
-        p.threads.unshift({ id: randomUUID(), title: 'New chat', messages: [] })
+      case 'thread': {
+        if (p.threads.length >= maxThreads)
+          throw new Problem(409, 'Open All chats and delete an old chat to make room for a new one.')
+        const from = action.continuation && editableThread(action.continuation)
+        if (from?.messages.some((m) => m.change && !m.status && m.base === base))
+          throw new Problem(409, 'Apply or discard the pending change before continuing.')
+        // A continuation carries explicitly saved context only. Do not copy earlier
+        // messages, draft claims, review decisions or turn identifiers.
+        p.threads.unshift({
+          ...newChat(),
+          ...(from?.coachingNote && { coachingNote: from.coachingNote }),
+          ...(from?.jobDescription && { jobDescription: from.jobDescription }),
+        })
         break
+      }
+      case 'coachingNote': {
+        checkAccess(owner)
+        const t = editableThread(action)
+        t.coachingNote = action.note || undefined
+        t.revision = action.revision + 1
+        break
+      }
+      case 'renameThread': {
+        const t = editableThread(action)
+        t.title = action.title
+        t.revision = action.revision + 1
+        break
+      }
+      case 'deleteThread': {
+        const t = editableThread(action)
+        p.threads = p.threads.filter((item) => item !== t)
+        if (!p.threads.length) p.threads.push(newChat())
+        break
+      }
+      case 'guide': {
+        const t = editableThread(action)
+        t.skipped = action.skipped
+        t.revision = (t.revision ?? 0) + 1
+        break
+      }
+      case 'target': {
+        checkAccess(owner)
+        const t = editableThread(action)
+        if (t.messages.some((m) => m.change && !m.status && m.base === base))
+          throw new Problem(409, 'Apply or discard the pending change before switching jobs.')
+        if (action.copyTitle) {
+          if (!action.jobDescription) throw new Problem(400, 'Add a job description to create a copy.')
+          // Snapshot the server's version, never the displayed proposal. The posting
+          // belongs to the new thread from creation, even if the client disconnects.
+          res.json(
+            store.create(owner, action.copyTitle, p.resume, { jobDescription: action.jobDescription }),
+          )
+          return
+        }
+        if ((t.jobDescription ?? '') === action.jobDescription) {
+          res.json(p)
+          return
+        }
+        t.jobDescription = action.jobDescription || undefined
+        // Leave the visible transcript intact while excluding the previous job from future prompts.
+        t.contextStart = t.messages.length
+        t.revision = action.revision + 1
+        break
+      }
       case 'save':
         reason = 'Manual edit'
         if (p.resume.template !== action.resume.template) reason = action.resume.template + ' template'
         else if (p.resume.compact !== action.resume.compact) reason = 'Adjusted spacing'
+        // A purely visual change cannot invalidate an answer in progress.
+        if (sameContent(p.resume, action.resume)) {
+          for (const t of p.threads)
+            if (activeCoaching(t.messages, base)) t.messages.at(-1)!.base = base + 1
+        }
         p.resume = action.resume
         break
+      case 'reverseEdit': {
+        const t = editableThread(action)
+        const message = t.messages.findLast((m) => editShortcut(m, base) === action.direction)
+        if (!message || t.messages.some((m) => m.change && !m.status && m.base === base))
+          throw new Problem(
+            409,
+            'This edit is no longer current. Open Past versions to restore an earlier copy.',
+          )
+        // Both directions restore the preceding snapshot. Each reversal
+        // creates another version, so the two exact documents alternate.
+        p.resume = savedResume(p, base - 1)
+        const redo = action.direction === 'redo'
+        message.status = redo ? 'applied' : 'undone'
+        if (redo) message.reappliedAt = base + 1
+        t.revision = action.revision + 1
+        reason = redo ? 'Redid a chat edit' : 'Undid a chat edit'
+        break
+      }
       case 'restore': {
-        const row = store.db
-          .prepare('SELECT data FROM versions WHERE project=? AND version=?')
-          .get(p.id, action.target)
-        if (!row) throw new Problem(404, 'Version not found.')
-        p.resume = schema.parse(JSON.parse(String(row.data)))
+        const saved = savedResume(p, action.target)
+        if (action.field) {
+          const next = schema.safeParse(recoverField(p.resume, saved, action.field))
+          if (!next.success)
+            throw new Problem(
+              422,
+              'This section would make the résumé too long. Shorten another section first.',
+            )
+          if (JSON.stringify(next.data) === JSON.stringify(schema.parse(p.resume)))
+            throw new Problem(409, 'This section already matches the selected version.')
+          p.resume = next.data
+          reason = 'Restored ' + labels[action.field].toLowerCase() + ' from version ' + action.target
+          break
+        }
+        p.resume = saved
+        if (action.target === base - 1) {
+          for (const thread of p.threads)
+            for (const message of thread.messages)
+              if (editShortcut(message, base) === 'undo') message.status = 'undone'
+        }
         reason = 'Restored version ' + action.target
         break
       }
       case 'reply': {
-        const msg = thread(p, action.thread).messages[action.index]
+        const t = editableThread(action)
+        const msg = t.messages[action.index]
         if (!msg?.change || msg.status || msg.base !== base)
           throw new Problem(409, 'Suggestion is no longer current.')
+        const previousResume = p.resume
+        const priorFocus = activeCoaching(t.messages.slice(0, action.index - 1), base)
+        const continueInterview = pendingCoachIndex(t.messages, base) === action.index
+        t.revision = (t.revision ?? 0) + 1
         msg.status = action.accept ? 'applied' : 'discarded'
         if (action.accept) {
           p.resume = applyChange(p.resume, msg.change)
@@ -217,63 +583,212 @@ export function buildApp(dir: string, dev = false) {
               : msg.change.field === 'details'
                 ? 'Revised experience'
                 : 'Updated ' + labels[msg.change.field].toLowerCase()
+          if (msg.coach?.step) reason = 'Reviewed ' + msg.coach.step.label
+          else if (msg.reviewOnly) reason = msg.text.slice(0, 90)
+        }
+        if (
+          !bedrock &&
+          priorFocus &&
+          !msg.coach &&
+          action.index === t.messages.length - 1 &&
+          !chatFull(t.messages.length + 1) &&
+          (!action.accept || sameContent(previousResume, p.resume))
+        ) {
+          t.messages.push({
+            from: 'studio',
+            text: 'Let’s pick up where we left off.',
+            coach: { ...priorFocus, followUp: false },
+            base: base + Number(action.accept),
+          })
+        }
+        if (!bedrock && msg.coach?.step && continueInterview && !chatFull(t.messages.length + 1)) {
+          const next = continueCoaching(
+            p.resume,
+            msg.coach,
+            t.skipped ?? [],
+            action.accept ? '' : 'We can leave that out.',
+          )
+          t.messages.push({ from: 'studio', ...next, base: base + Number(action.accept) })
         }
         break
       }
       case 'chat': {
         let t = thread(p, action.thread)
-        if (t.messages.length >= 100) throw new Problem(409, 'Start a new chat to continue.')
+        if (action.ai) checkAccess(owner)
+        // A response can be lost after commit. A replay returns today's project
+        // (including any subsequent Undo) without reserving another AI attempt.
+        const requestHash = action.turnId && digest(JSON.stringify({ base, action }))
+        const replay = action.turnId && t.messages.find((m) => m.turnId === action.turnId)
+        if (replay) {
+          if (replay.requestHash !== requestHash)
+            throw new Problem(409, 'This request changed. Reload before continuing.')
+          res.json(p)
+          return
+        }
+        if (p.version !== base)
+          throw new Problem(409, 'This project changed. Reload to see the latest version.')
+        if (action.revision !== undefined && action.revision !== (t.revision ?? 0))
+          throw new Problem(409, 'This conversation changed. Reload before continuing.')
+        if (activeChats.has(t.id))
+          throw new Problem(
+            409,
+            'Another reply is in progress in this chat. Try again when it finishes.',
+          )
+        const context = t.messages.slice(t.contextStart ?? 0)
+        const resending = action.ai && action.text === unansweredRequest(context)
+        if (!resending && chatFull(t.messages.length))
+          throw new Problem(409, 'Start a new chat to continue.')
+        if (bedrock && !action.ai)
+          throw new Problem(
+            409,
+            'Chat now uses Kimi. Refresh to continue or use Edit for manual changes.',
+          )
         let reply
-        const previousLength = t.messages.length
+        const reset = resetsChat(action.text)
+        const detach = forgetsJob(action.text)
+        if (detach && t.messages.some((m) => m.change && !m.status && m.base === base))
+          throw new Problem(409, 'Apply or discard the current suggestion before removing the posting.')
+        const previousRevision = t.revision
+        const previousMessages = JSON.stringify(t.messages)
+        const controller = new AbortController()
+        activeChats.set(t.id, controller)
+        const release = () => {
+          if (activeChats.get(t.id) === controller) activeChats.delete(t.id)
+        }
+        res.once('close', () => {
+          controller.abort()
+          release()
+        })
+        const writeEvent = (event: ChatEvent) => {
+          if (!streaming || res.destroyed) return
+          if (!res.headersSent) {
+            res.set('Content-Type', chatStream + '; charset=utf-8')
+            res.set('X-Accel-Buffering', 'no')
+          }
+          res.write(eventLine(event))
+        }
+        const progress = (stage: ChatStage) => writeEvent({ stage })
+        const onDelta = (delta: string) => writeEvent({ delta })
+        const onResetStream = () => writeEvent({ resetStream: true })
         try {
-          reply = await suggest(
-            p.resume,
-            action.text,
-            t.messages,
-            action.ai
-              ? () => {
-                  if (!bedrock || !store.account(owner))
-                    throw new Problem(403, 'AI requires an account and server configuration.')
-                  store.reserve(owner)
-                }
-              : undefined,
+          reply = await trackWork('chat', controller.signal, () =>
+            suggest(
+              p.resume,
+              action.text,
+              reset ? [] : resending ? context.slice(0, -2) : context,
+              action.ai ? reserve(owner) : undefined,
+              model,
+              {
+                version: base,
+                skipped: t.skipped,
+                tool: action.tool,
+                reviewFirst: action.direct === false,
+                coachingNote: reset ? undefined : t.coachingNote,
+                jobDescription: reset || detach ? undefined : t.jobDescription,
+                allowImages: action.allowImages,
+                measuredLayout: (resume) => previews.read(owner, resume),
+                progress,
+                onDelta,
+                onResetStream,
+                signal: controller.signal,
+              },
+            ),
           )
         } catch (error) {
           if (error instanceof Problem) throw error
+          if (error instanceof z.ZodError) {
+            const field = error.issues[0]?.path.at(-1)
+            throw new Problem(
+              422,
+              field === 'link'
+                ? 'Use a complete https:// or http:// link.'
+                : ['title', 'name', 'dates', 'subtitle', 'role'].includes(String(field))
+                  ? 'Use a single line of up to 240 characters for this field.'
+                  : 'Check the field length and format. Your draft is unchanged.',
+            )
+          }
           throw new Problem(
             422,
-            'Unable to produce a valid suggestion. The draft is unchanged. Try a more specific request or use Edit.',
+            'I couldn’t finish that request. Your résumé is unchanged. Please try again.',
           )
+        } finally {
+          release()
         }
+        if (res.destroyed) return
+        if (store.identify(res.locals.token) !== owner)
+          throw new Problem(401, 'Your session expired. Sign in again before continuing.')
         p = store.get(owner, p.id, base)
         t = thread(p, action.thread)
-        if (t.messages.length !== previousLength)
+        if (t.revision !== previousRevision || JSON.stringify(t.messages) !== previousMessages)
           throw new Problem(409, 'This conversation changed. Reload before continuing.')
-        if (!t.messages.length) t.title = action.text.slice(0, 44)
-        t.messages.push(
-          { from: 'you', text: action.text },
-          {
-            from: 'studio',
-            ...reply,
-            base,
-            before: reply.change ? readField(p.resume, reply.change) : undefined,
-          },
-        )
+        if (detach) {
+          delete t.jobDescription
+          t.contextStart = t.messages.length
+        }
+        if (reset) {
+          delete t.jobDescription
+          delete t.coachingNote
+          delete t.contextStart
+          t.skipped = []
+          for (const m of t.messages) if (m.change && !m.status) m.status = 'outdated'
+        }
+        if (!t.messages.length && t.title === 'New chat') t.title = action.text.slice(0, 44)
+        if (reply.change) {
+          for (const m of t.messages) if (m.change && !m.status) m.status = 'outdated'
+          if (countEntries(applyChange(p.resume, reply.change)) < countEntries(p.resume))
+            reply.reviewOnly = true
+        }
+        if (resending) t.messages.pop()
+        else t.messages.push({ from: 'you', text: action.text })
+        t.revision = (t.revision ?? 0) + 1
+        t.messages.push({
+          from: 'studio',
+          ...reply,
+          ...(action.turnId && { turnId: action.turnId, requestHash }),
+          provider: action.ai ? 'kimi' : undefined,
+          base,
+          before: reply.change ? readField(p.resume, reply.change) : undefined,
+        })
+        if ((action.direct ?? action.ai) && reply.change && !reply.reviewOnly) {
+          p.resume = applyChange(p.resume, reply.change)
+          t.messages.at(-1)!.status = 'applied'
+          reason = 'Edited in chat'
+        }
         break
       }
     }
-    res.json(store.save(owner, p, reason))
+    const saved = store.save(owner, p, reason)
+    if (streaming) res.end(eventLine({ project: saved }))
+    else res.json(saved)
   })
   api.use(() => {
     throw new Problem(404, 'Unknown route.')
   })
   api.use((e: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    if (e instanceof Problem) res.status(e.status).json({ error: e.message })
+    if (res.destroyed) return
+    const fail = (status: number, error: string, requestId?: string) => {
+      // Once progress is visible the HTTP status is fixed. Carry the actual
+      // failure code in the terminal event, including stale-version conflicts.
+      if (res.headersSent) res.end(eventLine({ status, error }))
+      else res.status(status).json({ error, requestId })
+    }
+    if (e instanceof Problem) fail(e.status, e.message)
     else if (e instanceof z.ZodError || e instanceof SyntaxError)
-      res.status(400).json({ error: 'Check your input and field lengths.' })
-    else if ((e as { status?: number }).status === 413)
-      res.status(413).json({ error: 'This résumé exceeds the size limit.' })
-    else res.status(500).json({ error: 'Could not complete this action. Try again.' })
+      fail(400, 'Check your input and field lengths.')
+    else if ((e as { status?: number }).status === 413) fail(413, 'This résumé exceeds the size limit.')
+    else {
+      const requestId = res.locals.requestId
+      console.error(
+        JSON.stringify({
+          event: 'request_failed',
+          requestId,
+          method: _req.method,
+          route: _req.route?.path,
+          kind: e instanceof Error ? e.name : 'Unknown',
+        }),
+      )
+      fail(500, 'Could not complete this action. Reference ' + requestId, requestId)
+    }
   })
   return { app, store }
 }

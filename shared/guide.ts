@@ -1,5 +1,5 @@
-import { emptyEntry, labels, type Resume, type Entry } from './resume.ts'
-import { designs } from './templates.ts'
+import { emptyEntry, entryKeys, labels, sectionName, type Resume, type Entry } from './resume.ts'
+import { designs, earlyCareerRole } from './templates.ts'
 
 type Simple = 'name' | 'role' | 'contact' | 'summary' | 'skills' | 'credentials'
 type Section = 'experience' | 'projects' | 'education'
@@ -11,12 +11,12 @@ export type Question = {
   fields: Answer[]
   save: (a: Record<string, string>) => Resume
 }
+export const earlyCareer = (r: Resume) =>
+  r.earlyCareer ?? (designs[r.template].groups.includes('Early career') || earlyCareerRole(r.role))
+
 export function questions(r: Resume): Question[] {
   const todo: Question[] = []
-  const early =
-    r.earlyCareer ??
-    (designs[r.template].groups.includes('Early career') ||
-      /student|graduate|intern\b|fresher/i.test(r.role))
+  const early = earlyCareer(r)
   function simple(key: Simple, title: string, why: string, hint: string) {
     if (r[key]?.trim()) return
     todo.push({
@@ -73,7 +73,7 @@ export function questions(r: Resume): Question[] {
         continue
     }
     for (const [i, entry] of (entries.length ? entries : [emptyEntry()]).entries()) {
-      const prompt: Record<Exclude<keyof Entry, 'link'>, [string, string]> = {
+      const prompt: Record<Exclude<keyof Entry, 'link' | 'extraLinks'>, [string, string]> = {
         title: edu
           ? ['Degree or course', 'e.g. BSc in Computer Science']
           : project
@@ -89,7 +89,7 @@ export function questions(r: Resume): Question[] {
         ],
       }
       const fields: Answer[] = []
-      const needed: Exclude<keyof Entry, 'link'>[] = edu
+      const needed: Exclude<keyof Entry, 'link' | 'extraLinks'>[] = edu
         ? ['title', 'subtitle', 'dates']
         : project
           ? ['title', 'details']
@@ -147,4 +147,68 @@ export function questions(r: Resume): Question[] {
     'I specialize in…',
   )
   return todo
+}
+
+// Keep the prompt and the field it updates together. Prefer whichever role
+// or project is still missing an outcome, and never choose an education date.
+export function detailTarget(r: Resume) {
+  const entries = (['experience', 'projects'] as const)
+    .flatMap((section) => r[section].map((entry, index) => ({ entry, section, index })))
+    .filter(({ entry }) => entry.title.trim() && entry.details.length < 3800)
+  return (
+    entries.find(({ entry }) => entry.details.split('\n').filter((line) => line.trim()).length < 2) ??
+    entries.find(({ entry }) => !/[0-9]/.test(entry.details)) ??
+    entries[0]
+  )
+}
+
+export function contentQuestion(r: Resume) {
+  const item = detailTarget(r)?.entry
+  if (!item) return 'Add a project, placement or role. What did you build and who used it?'
+  const title = item.title.slice(0, 65)
+  if (!item.details.trim())
+    return 'What did you do on “' + title + '”, how did you do it and who used your work?'
+  return /\d/.test(item.details)
+    ? 'What was another challenge you handled in “' + title + '”, and how did you solve it?'
+    : 'For “' +
+        title +
+        '”, what changed for users, the team or the business? Include a number if you know it.'
+}
+
+export function longestBullet(r: Resume) {
+  let result:
+    | {
+        section: ReturnType<typeof entryKeys>[number]
+        index: number
+        line: number
+        value: string
+        label: string
+      }
+    | undefined
+  for (const section of entryKeys(r))
+    for (const [index, item] of r[section]!.entries()) {
+      let number = 0
+      for (const [line, raw] of item.details.split('\n').entries()) {
+        const value = raw.trim().replace(/^[•●▪◦\-–]\s+/, '')
+        if (!value) continue
+        number++
+        if (value.length <= 180 || (result && value.length <= result.value.length)) continue
+        const title = item.title.trim().slice(0, 55) || sectionName(r, section) + ' ' + (index + 1)
+        result = { section, index, line, value, label: '“' + title + '”, bullet ' + number }
+      }
+    }
+  return result
+}
+
+export function replaceBullet(
+  r: Resume,
+  target: NonNullable<ReturnType<typeof longestBullet>>,
+  text: string,
+) {
+  const next = structuredClone(r)
+  const item = next[target.section]![target.index]
+  const lines = item.details.split('\n')
+  lines[target.line] = text
+  item.details = lines.join('\n')
+  return next
 }

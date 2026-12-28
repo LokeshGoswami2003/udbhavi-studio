@@ -2,9 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { buildApp } from '../server/app.ts'
+import { openStore } from '../server/store.ts'
 import { parseProposal, localEdit } from '../server/assistant.ts'
 import { renderPDF } from '../server/pdf.ts'
 import { sample, templates, demoEdit, type Project } from '../shared/resume.ts'
+import { maxThreads } from '../shared/chat.ts'
 import type { AddressInfo } from 'node:net'
 
 test('keeps accounts, versions and chats separate and checks stale writes', async (t) => {
@@ -39,6 +41,9 @@ test('keeps accounts, versions and chats separate and checks stale writes', asyn
   await other('/session')
   await other(path, undefined, 404)
   await other(path + '/history', undefined, 404)
+  await other(path + '/history/1', undefined, 404)
+  await user(path + '/history/999', undefined, 404)
+  assert.deepEqual(await user(path + '/history/1'), sample)
   await other(path, cmd, 404)
   await user(path, cmd, 403, 'https://example.org')
   const edited: Project = await user(path, cmd)
@@ -46,6 +51,9 @@ test('keeps accounts, versions and chats separate and checks stale writes', asyn
   assert.equal(edited.resume.summary, demoEdit.change!.value)
   assert.deepEqual(edited.resume.experience, sample.experience)
   await user(path, cmd, 409)
+  await user(path, { type: 'restore', version: 1, target: 1, field: 'summary' }, 409)
+  await user(path, { type: 'restore', version: 2, target: 1, field: 'unknown' }, 400)
+  await user(path, { type: 'restore', version: 2, target: 1, field: 'skills' }, 409)
   await user(
     path,
     { type: 'chat', version: 2, thread: cmd.thread, text: 'Rewrite that', ai: true, pages: 1 },
@@ -54,6 +62,35 @@ test('keeps accounts, versions and chats separate and checks stale writes', asyn
   const restored: Project = await user(path, { type: 'restore', target: 1, version: 2 })
   assert.deepEqual(restored.resume, sample)
   assert.equal((await user(path + '/history')).length, 3)
+  const chat = {
+    thread: cmd.thread,
+    version: restored.version,
+    revision: restored.threads[0].revision ?? 0,
+  }
+  const remove = { type: 'deleteThread', ...chat }
+  await other(path, remove, 404)
+  await user(path, { ...remove, revision: undefined }, 400)
+  await user(path, { type: 'renameThread', ...chat, title: '    ' }, 400)
+  const renamed: Project = await user(path, { type: 'renameThread', ...chat, title: ' A custom name ' })
+  assert.equal(renamed.threads[0].title, 'A custom name')
+  await user(path, remove, 409)
+  const clean: Project = await user(path, { ...remove, revision: renamed.threads[0].revision })
+  assert.notEqual(clean.threads[0].id, cmd.thread)
+  assert.deepEqual(clean.threads[0].messages, [])
+  assert.deepEqual(clean.resume, restored.resume)
+  assert.equal(clean.version, restored.version)
+  assert.equal((await user(path + '/history')).length, 3)
+  // Another tab still has the deleted chat open. No edit should migrate to the new chat.
+  await user(path, { type: 'chat', ...chat, text: 'Change my title to Analyst', ai: false }, 409)
+  await user(path, { ...cmd, version: clean.version }, 409)
+  const add = { type: 'thread', version: clean.version }
+  for (let n = 1; n < maxThreads; n++) await user(path, add)
+  await user(path, add, 409)
+  await user(path, { ...remove, thread: clean.threads[0].id, revision: 0 })
+  const refilled: Project = await user(path, add)
+  assert.equal(refilled.threads.length, maxThreads)
+  assert.deepEqual(refilled.resume, clean.resume)
+  assert.equal(refilled.version, clean.version)
   const account = { name: 'Tester', email: 'tester@example.com', password: 'fictional-test-only' }
   await user('/account/signup', account)
   assert.equal((await user('/session')).account.name, 'Tester')
@@ -61,11 +98,54 @@ test('keeps accounts, versions and chats separate and checks stale writes', asyn
   await user(path, undefined, 401)
   await user('/session')
   await user('/account/login', { ...account, password: 'incorrect test' }, 401)
-  await user('/account/login', account)
+  const guestProject = await user('/projects', { title: 'Private guest draft' })
+  const guestPath = '/projects/' + guestProject.id
+  await user(guestPath, { type: 'save', version: 1, resume: sample })
+  await user('/account/login', account, 409)
+  assert.equal((await user(guestPath)).version, 2)
+  await user('/account/login', { ...account, transfer: true })
+  assert.equal((await user('/session')).projects.length, 2)
+  assert.equal((await user(guestPath + '/history')).length, 2)
+  const archive = await user('/account/export')
+  assert.equal(archive.projects.length, 2)
+  assert.equal(archive.versions.length, 5)
+  assert.deepEqual(Object.keys(archive.account).sort(), ['email', 'name'])
+  await other(guestPath, undefined, 404)
+  await other('/account/export', undefined, 403)
   assert.equal((await user(path)).version, 3)
   const owner = String(store.db.prepare('SELECT id FROM users WHERE email=?').get(account.email)?.id)
+  const refund = store.reserve(owner)
+  refund()
+  refund()
   for (let i = 0; i < 10; i++) store.reserve(owner)
   assert.throws(() => store.reserve(owner), /limit reached/)
+  assert.equal(store.db.prepare('SELECT SUM(count) AS n FROM daily_attempts').get()?.n, 11)
+})
+
+test('only configured IDs bypass both daily caps and leave the shared budget intact', (t) => {
+  const previous = process.env.AI_UNLIMITED_USER_IDS
+  process.env.AI_UNLIMITED_USER_IDS = 'first, second '
+  const store = openStore(':memory:')
+  t.after(() => {
+    store.db.close()
+    if (previous === undefined) delete process.env.AI_UNLIMITED_USER_IDS
+    else process.env.AI_UNLIMITED_USER_IDS = previous
+  })
+  for (const id of ['first', 'second', 'other', 'new']) {
+    store.db
+      .prepare('INSERT INTO users(id,name,email) VALUES(?,?,?)')
+      .run(id, 'Same', id + '@example.org')
+  }
+  for (let i = 0; i < 55; i++) store.reserve('first')
+  assert.equal(store.db.prepare('SELECT count FROM daily_attempts').get()?.count, 0)
+  assert.equal(store.db.prepare('SELECT count FROM usage').get()?.count, 55)
+  for (let i = 0; i < 10; i++) store.reserve('other')
+  assert.throws(() => store.reserve('other'), /limit reached/)
+  store.db.exec('UPDATE daily_attempts SET count=50')
+  assert.throws(() => store.reserve('new'), /limit reached/)
+  store.reserve('first')
+  store.reserve('second')
+  assert.equal(store.db.prepare('SELECT count FROM daily_attempts').get()?.count, 50)
 })
 
 test('layout and local editing work without a model', () => {
@@ -91,7 +171,82 @@ test('all templates render and long content flows to another page', async () => 
   }
   const extended = await renderPDF({
     ...sample,
-    experience: [...sample.experience, ...sample.experience],
+    experience: Array(14).fill(sample.experience[0]),
   })
   assert.match(extended.toString('binary'), /\/Count [2-9]\b/)
+})
+
+test('a stale writer cannot overwrite a new chat even at the same document version', () => {
+  const { store } = buildApp(':memory:')
+  try {
+    const owner = store.guest()
+    const original = store.create(owner, 'Example', sample)
+    const stale = store.get(owner, original.id)
+    original.threads[0].messages.push({ from: 'you', text: 'Take a look' })
+    store.save(owner, original)
+    assert.throws(() => store.save(owner, stale, 'Manual edit'), /changed/)
+    assert.deepEqual(store.get(owner, original.id), original)
+  } finally {
+    store.db.close()
+  }
+})
+test('production origins are validated and logout expires the secure host cookie', async (t) => {
+  const old = process.env.PUBLIC_ORIGIN
+  t.after(() => {
+    if (old === undefined) delete process.env.PUBLIC_ORIGIN
+    else process.env.PUBLIC_ORIGIN = old
+  })
+  process.env.PUBLIC_ORIGIN = 'http://bad.example/path'
+  assert.throws(() => buildApp(':memory:'), /canonical HTTPS/)
+  process.env.PUBLIC_ORIGIN = 'https://studio.example'
+  const { app, store } = buildApp(':memory:')
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    store.db.close()
+  })
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api'
+  const response = await fetch(url + '/session')
+  const cookie = response.headers.get('set-cookie')!.split(';')[0]
+  assert.match(cookie, /^__Host-studio=/)
+  const result = await fetch(url + '/account/logout', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json', origin: process.env.PUBLIC_ORIGIN },
+    body: '{}',
+  })
+  assert.match(result.headers.get('set-cookie')!, /^__Host-studio=;.*Path=\/;.*Secure/)
+  assert.ok(result.headers.get('x-request-id'))
+})
+
+test('guest creation is limited independently of returning sessions', async (t) => {
+  const { app, store } = buildApp(':memory:')
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    store.db.close()
+  })
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/session'
+  let cookie = ''
+  for (let n = 0; n < 20; n++) {
+    const res = await fetch(url)
+    assert.equal(res.status, 200)
+    cookie = res.headers.get('set-cookie')!.split(';')[0]
+    await res.json()
+  }
+  assert.equal((await fetch(url)).status, 429)
+  assert.equal((await fetch(url, { headers: { cookie } })).status, 200)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS total FROM users').get()?.total, 20)
+})
+test('a cancelled or oversized preview does not block the next document', async () => {
+  const { compose } = await import('../server/renderQueue.ts')
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(compose(sample, controller.signal), /cancelled/)
+  const long = { ...sample, experience: [{ ...sample.experience[0], details: 'A\n'.repeat(1150) }] }
+  await assert.rejects(compose(long), /12-page limit/)
+  const next = await compose(sample)
+  assert.equal(next.layout.pages, 1)
+  assert.equal(next.pdf.subarray(0, 5).toString(), '%PDF-')
 })

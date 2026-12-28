@@ -1,179 +1,3 @@
-.welcome {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  background: #fcfcf9;
-  overflow: auto;
-}
-.welcome-bar {
-  display: flex;
-  align-items: center;
-  min-height: 76px;
-  padding: 0 4.5vw;
-}
-.welcome-body {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 1.06fr;
-  align-items: center;
-  gap: 5vw;
-  padding: 0 4.5vw 4vw;
-  max-width: 1560px;
-  width: 100%;
-  margin: auto;
-}
-.welcome .intro {
-  max-width: 475px;
-  width: 100%;
-  justify-self: center;
-  padding: 20px 0 30px;
-}
-.intro h1 {
-  font:
-    600 clamp(48px, 5vw, 76px)/1 Source,
-    Georgia,
-    serif;
-  letter-spacing: -0.059em;
-  margin: 0 0 23px;
-  color: #1b332c;
-}
-.intro em {
-  font-style: normal;
-  color: #247355;
-}
-.intro p {
-  font-size: 16px;
-  line-height: 1.55;
-  letter-spacing: -0.2px;
-  color: #53615c;
-  max-width: 430px;
-}
-.start-options {
-  display: grid;
-  gap: 11px;
-  margin: 32px 0 15px;
-}
-.start-options button {
-  background: #fff;
-  border: 1px solid #dce2dc;
-  gap: 16px;
-  padding: 15px 18px;
-  text-align: left;
-  justify-content: flex-start;
-  font-size: 15px;
-  letter-spacing: -0.22px;
-  font-weight: 610;
-  box-shadow: 0 1px 2px #122a1805;
-  border-radius: 13px;
-}
-.start-options button:hover {
-  border-color: #6d9785;
-  box-shadow: 0 4px 12px #163a2610;
-}
-.start-options i {
-  display: grid;
-  place-items: center;
-  background: #edf4ee;
-  color: var(--green);
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-}
-.start-options i svg {
-  width: 20px;
-  height: 20px;
-}
-.start-options button > svg {
-  margin-left: auto;
-  color: #537166;
-}
-.start-options button:first-child {
-  background: var(--green);
-  color: #fff;
-  border-color: var(--green);
-}
-.start-options button:first-child:hover {
-  background: var(--deep);
-}
-.start-options button:first-child i {
-  background: #ffffff20;
-  color: white;
-}
-.start-options button:first-child small,
-.start-options button:first-child > svg {
-  color: #dcece6;
-}
-.start-options small {
-  display: block;
-  margin-top: 3px;
-  font-size: 12.5px;
-  letter-spacing: 0;
-}
-.intro .try {
-  font-size: 14px;
-  color: var(--green);
-  padding-left: 2px;
-}
-.intro .try svg {
-  width: 15px;
-}
-.showcase {
-  position: relative;
-  isolation: isolate;
-  background: #e6ede6;
-  display: grid;
-  align-items: center;
-  border-radius: 26px;
-  height: 100%;
-  min-height: 615px;
-  max-height: 920px;
-  overflow: hidden;
-}
-.showcase:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(circle at 65% 24%, #f4f1de77, transparent 47%),
-    linear-gradient(140deg, #f6f6f363, #9eb9af55);
-  z-index: -1;
-}
-.papers {
-  width: min(64%, 46vh);
-  aspect-ratio: 210/297;
-  position: relative;
-  margin: 0 auto 3vh;
-}
-.papers img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  box-shadow:
-    0 0 0 1px #10291c09,
-    0 10px 20px #15291a12,
-    0 26px 60px #14261920;
-  border-radius: 2px;
-}
-.papers img:first-child {
-  transform: translate(-15%, 1%) rotate(-10deg);
-}
-.papers img:nth-child(2) {
-  transform: translate(17%, 0) rotate(10deg);
-}
-.papers img:last-child {
-  transform: translate(-1%, 1%) rotate(-2deg);
-}
-.showcase-caption {
-  position: absolute;
-  bottom: 3.8%;
-  color: #405d50;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: 100%;
-}
 .start-form p {
   margin-bottom: 3px;
 }
@@ -386,9 +210,17 @@ dialog:has(.gallery) .modalTitle {
 .choice-summary small {
   font-size: 12px;
 }
+.section-sequence {
+  display: block;
+  font-weight: 500;
+  color: var(--ink);
+}
 .choice-summary .primary {
   flex-shrink: 0;
   padding-inline: 12px;
+}
+.show-proof {
+  display: none;
 }
 .no-layout {
   grid-column: 1/-1;
@@ -400,6 +232,20 @@ dialog:has(.gallery) .modalTitle {
   flex-direction: column;
   align-items: stretch;
   gap: 15px;
+}
+.start-methods {
+  display:flex;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.start-methods button {
+  flex:1 0 auto;
+  justify-content:center;
+}
+.start-methods + small {
+  font-size:12px;
+  color:var(--muted);
+  margin-top:-6px;
 }
 .guide-title {
   display: flex;
@@ -465,71 +311,12 @@ dialog:has(.gallery) .modalTitle {
   border-radius: 8px;
   padding: 10px;
 }
-.prompts {
-  flex-wrap: wrap;
-}
 @media (max-width: 960px) {
   .tiles {
     grid-template-columns: 1fr 1fr;
   }
-  .welcome-body {
-    gap: 4vw;
-  }
-  .welcome .intro {
-    min-width: 330px;
-  }
-  .papers {
-    width: 72%;
-  }
 }
 @media (max-width: 760px) {
-  .welcome-bar {
-    min-height: 65px;
-    padding: 0 21px;
-  }
-  .welcome-bar .brand span {
-    display: block;
-  }
-  .welcome-body {
-    display: flex;
-    flex-direction: column;
-    padding: 0 20px 20px;
-    gap: 12px;
-    justify-content: center;
-  }
-  .welcome .intro {
-    min-width: 0;
-    padding: 26px 0 0;
-  }
-  .intro h1 {
-    font-size: 48px;
-    margin-bottom: 17px;
-  }
-  .intro p {
-    font-size: 15px;
-  }
-  .start-options {
-    margin: 22px 0 9px;
-    gap: 9px;
-  }
-  .start-options button {
-    padding: 13px;
-    gap: 12px;
-  }
-  .showcase {
-    width: 100%;
-    min-height: 175px;
-    height: 23vh;
-    border-radius: 17px;
-    max-width: 475px;
-  }
-  .papers {
-    width: 55%;
-    margin: 28px auto 0;
-  }
-  .showcase-caption {
-    display: none;
-  }
   .gallery {
     display: flex;
     flex-direction: column;
@@ -552,13 +339,38 @@ dialog:has(.gallery) .modalTitle {
     border: 0;
   }
   .choice-summary {
-    padding: 12px;
+    padding: 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .choice-summary > div {
+    flex: 1;
+    min-width: 90px;
+  }
+  .choice-summary .show-proof {
+    display: flex;
+    font-size: 12px;
+    padding: 9px 6px;
+  }
+  .gallery.showing-page .catalog {
+    display: none;
+  }
+  .gallery.showing-page .choice {
+    flex: 1;
+  }
+  .gallery.showing-page .proof {
+    display: flex;
+    padding: 10px;
   }
   .choice-summary small {
     font-size: 11px;
   }
+  .choice-summary .section-sequence {
+    display: none;
+  }
   .choice-summary .primary {
     font-size: 12px;
+    padding-inline: 9px;
   }
   .proof {
     display: none;
@@ -595,4 +407,28 @@ dialog:has(.gallery) .modalTitle {
 .link-list summary {
   font-size: 13px;
   color: var(--green);
+}
+
+.draft-design {
+  padding: 10px 12px;
+  gap: 10px;
+}
+.draft-design img {
+  width: 40px;
+}
+.draft-design small {
+  display: block;
+}
+.draft-design button {
+  flex-shrink: 0;
+  font-weight: 600;
+  padding: 4px 0;
+}
+@media (max-width: 760px) {
+  .draft-design {
+    flex-wrap: wrap;
+  }
+  .draft-design img {
+    width: 34px;
+  }
 }

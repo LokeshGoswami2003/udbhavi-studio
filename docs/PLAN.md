@@ -16,7 +16,7 @@ An example session should take under ten minutes.
 
 **Working now** — Steps 1–5 for supported inputs, manual edits, local commands and bounded Bedrock suggestions. The sample conversation is a fictional, prewritten example with a real applicable edit. Blank projects start with an empty conversation. The server measures page count, page usage and split bullets in the same rendering pass that creates a PDF. It checks proposed changes again and returns a before/after count. The browser displays issues in the preview footer and the chat. A compact layout is a proposal, never a guarantee of one page.
 
-**Next** — A target job, a map from each claim to supporting text, and a review list for missing qualifications. The first release can stay free by keeping editing, rendering and export independent of an inference budget. Leave billing, shared editing, template sales and other document types out of the first pilot.
+**Next** — Check import accuracy and time to export for a real vacancy, then map each proposed claim to supporting text and list missing qualifications. The first release can stay free by keeping editing, rendering and export independent of an inference budget. Leave billing, shared editing, template sales and other document types out of the first pilot.
 
 ## What changes from earlier Udbhavi work
 
@@ -28,24 +28,23 @@ The [first plan](https://github.com/LokeshGoswami2003/udbhavi/blob/main/docs/PLA
 | Keep the real PDF central | PDFKit draws structured data directly with embedded fonts. PDF.js displays those bytes. This removes a local TeX installation and a server compiler. Existing .tex projects and exact LaTeX typography require a later adapter. |
 | New accounts and SQLite | A local user can try the product with no identity tenant, database server or cloud bill. Existing Auth0 identities and MongoDB documents do not migrate automatically. Revisit managed identity before opening signups to strangers. |
 | Review edits before changing a document | A model response has no ability to write arbitrary paths, execute code or choose a user. A changed document invalidates pending suggestions. Restore creates a fresh revision. |
-| Browser extraction | Raw PDF and DOCX files stay on the device. Only reviewed fields are submitted for import. Text, edits and chat are still personal data on the app server. |
+| Browser extraction | Raw PDF and DOCX files stay on the device. The optional AI step sends extracted text and detected addresses to Bedrock through the app server. Creating a project stores the reviewed fields. Text, edits and chat are still personal data on the app server. |
 
-## Proposed design and navigation
-
-[Welcome](welcome.png) · [Template gallery](templates.png) · [Desktop workspace](studio.png) · [Mobile editor](phone.png) · [Mobile preview](phone-preview.png)
+## Design and navigation
 
 Offer import, guided setup, the template gallery and the fictional sample on a new guest’s first visit. Reopen the latest project on return. The document is the main visual. A short sample conversation teaches the interaction without a tutorial. Keep project switching and export in the header, conversation and direct editing on the left, and document presentation controls on the right.
 
 | Surface | Primary action | Recovery |
 | --- | --- | --- |
 | Project menu | New blank project, import, duplicate, rename, switch, JSON backup | Confirm deletion. Deleting a project removes its history. |
-| Chat | Ask for one precise change. Compare the original inline. | Discard, open earlier chats, switch to local editing on provider error. |
+| Chat | Ask for coordinated edits or quote a selection in the PDF. Compare the original inline and toggle versions in the PDF. | Discard, open earlier chats, switch to local editing on provider error. |
 | Edit | Modify fields and add or remove entries with a live preview | Save a version explicitly or cancel. Warn before navigation with an unsaved edit. |
-| Preview | Template, spacing, zoom, full view, export | Show page count and rendering errors. Disable export while a new PDF is pending. |
+| Source | Edit validated résumé JSON, with live preview and Ctrl + S | Keep the last valid PDF when there is a syntax or schema error. |
+| Preview | Template, spacing, page navigation, zoom, full view, export | Show page count and rendering errors. Disable export while a new PDF is pending. |
 | History | See the version, reason and timestamp | Restore without erasing more recent work. Add a full side-by-side comparison next. |
 | Account | Convert a guest workspace, sign in, view name and email, sign out | Add verified email, recovery, account export and deletion before public signup. |
 
-**Design system.** Use Inter for controls and body copy, Source Serif 4 for the wordmark, dialog titles and Editorial names. The eight-petal mark identifies the assistant. Evergreen #165944 is for primary actions and selection. Ink #1E2725 on white carries reading text. Pale green marks proposed wording, warm rose marks the original, with explicit text actions for clarity. The preview sits on #EEF0EE with a quiet paper shadow. Keep icon controls compact, align content to a 4 px rhythm and reserve round pills for suggested commands. The left pane is 35% of desktop width, clamped to keep the editor readable. Below 760 px, Chat, Edit and Preview share one screen. Design improvements to verify include larger touch targets, keyboard navigation, a text alternative for canvas pages and contrast checks at 200% browser zoom.
+**Design system.** Use Inter for controls and body copy, Source Serif 4 for the wordmark, dialog titles and Editorial names. The eight-petal mark identifies the assistant. Evergreen #165944 is for primary actions and selection. Ink #1E2725 on white carries reading text. Pale green marks proposed wording, warm rose marks the original, with explicit text actions for clarity. The preview sits on #E2E6E5 with a quiet paper shadow. Keep icon controls compact, align content to a 4 px rhythm and reserve round pills for suggested commands. The resizable left pane starts at 39% of desktop width. The full A4 page fits within the remaining height and width. Below 760 px, Chat, Edit and Preview share one screen. Design improvements to verify include larger touch targets, keyboard navigation, screen-reader order for selectable PDF text and contrast checks at 200% browser zoom.
 
 ## Engineering layout
 
@@ -57,16 +56,16 @@ flowchart LR
   A -->|owner and version checks| D[(SQLite)]
   A --> P[PDFKit and embedded fonts]
   P --> B[PDF bytes]
-  B --> V[PDF.js canvas]
+  B --> V[PDF.js canvas and selectable text]
   B --> E[Download]
   A --> L[Local commands]
   A -->|opt-in and quota| K[Bedrock Converse]
-  K --> G[Validate one suggestion]
+  K --> G[Validate ordered edits and render candidate]
   L --> G
   G --> U
 ~~~
 
-**Source of truth.** The résumé stores name, professional title, contact, summary, experience, projects, education, skills, awards and credentials, career stage, template, spacing, accent color, typeface and preferred first section. Entries can have a title, subtitle, dates, bullet lines and a reference link. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. SQLite commits the current project and immutable snapshot together.
+**Document model.** The résumé stores name, professional title, contact, summary, experience, projects, education, skills, awards and credentials, career stage, template, spacing, accent color, typeface and preferred first section. Entries can have a title, subtitle, dates, bullet lines and a reference link. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. SQLite commits the current project and immutable snapshot together.
 
 | Storage | Current contents | Scaling step |
 | --- | --- | --- |
@@ -75,7 +74,7 @@ flowchart LR
 | versions | Project, version, timestamp, reason and full résumé snapshot | Add parent lineage, renderer revision and template version for faithful historical reproduction. |
 | usage | Count per user per UTC day | Record units and actual cost, enforce a monthly spend ceiling, alert on anomalies. Keep content out of telemetry. |
 
-**Request boundaries.** GET /api/session starts a guest workspace or returns an existing account. POST /api/account/signup, login and logout control sessions. POST /api/projects creates a new document. GET, POST and DELETE /api/projects/:id read, mutate and remove owned projects. The action union covers save, rename, thread, chat, reply and restore. GET /api/projects/:id/history lists versions. POST /api/preview accepts a validated draft and returns an uncached PDF. GET /health checks the process and database.
+**Request boundaries.** GET /api/session starts a guest workspace or returns an existing account. POST /api/account/signup, login and logout control sessions. POST /api/draft returns structured fields for optional AI drafting or extraction without creating a project. POST /api/projects creates a new document. GET, POST and DELETE /api/projects/:id read, mutate and remove owned projects. The action union covers save, rename, thread, chat, reply and restore. GET /api/projects/:id/history lists versions. POST /api/preview accepts a validated draft and returns an uncached PDF. GET /health checks the process and database.
 
 **Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. In production a TLS proxy forwards to the same port. Logs should contain request IDs, error classes, timings and token counts only. The [release runbook](DEPLOYMENT.md) describes the current workflow.
 
@@ -84,8 +83,11 @@ flowchart LR
 [Access, provider isolation and a draft ChatGPT interest statement](ACCESS.md)
 
 1. Deterministic commands handle formatting, template selection and explicit field replacements. Rendered page count is authoritative for the current viewer. The renderer measures sparse last pages and split bullets. Add line-level diagnostics for stranded headings and exact glyph coverage.
-2. The optional hosted adapter uses [Bedrock Converse with Kimi K3.1](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html) through the India profile in Mumbai. Its geography includes Mumbai and Hyderabad. Remove name and contact fields from model input. Other entries and recent messages may contain personal details. Show this before selection. Do not send raw files.
-3. A suggestion can revise one summary, one experience or project entry’s bullets, or one bounded styling choice. The guide asks for missing information and allows skipping. Formatting commands and gap checks avoid model calls. The server checks model rewrites for changed numeric tokens and new HTTP links. It can draft a missing summary from provided facts without adding numbers. Human review is still needed for wording, factual context and qualifications. The model can ask for missing facts. A timeout, bad output or exhausted budget leaves the draft editable. Do not silently switch providers.
+2. The optional hosted adapter uses [Bedrock Converse with Kimi K3.1](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html) through the India profile in Mumbai. Its geography includes Mumbai and Hyderabad. Omit the dedicated name, contact and entry URL fields from chat context. Drafting and AI extraction send the supplied source text and links, including any contact details. Other entries and recent messages may contain personal details. Show this before selection. Do not send raw files.
+3. The model returns a bounded sequence of set, add, move and remove operations. [The interpreter](../server/agent.ts) accepts only known fields and list indices. The server validates the whole result and checks figures, URLs and explicit removal requests. These checks cannot prove that a claim is true. The current proposal is the basis for follow-ups until accepted or discarded. The renderer measures all affected pages using embedded font metrics. A failed validation or unresolved page-fit request can trigger one additional model call with feedback. Each call consumes quota. User edits and suggestions remain reviewable before saving.
+
+   The renderer first tries inline metadata and tighter spacing. It can shrink margins to 24 pt and body text to 9 pt. If a longer résumé needs multiple pages, it can restore more generous spacing and move intact entries to balance the last page. Formatting alone never deletes text. The model can separately propose edits to reduce length.
+
 4. Keep account login and inference entitlement separate. [Website sign-in](https://developers.openai.com/siwc/website) is a limited partner integration. [ChatGPT plan usage](https://developers.openai.com/siwc/quickstart) needs separate authorization for eligible Responses API requests. For a hosted release, obtain access before offering it. For an eligible [local or open-source client](https://developers.openai.com/siwc/token-sharing-open-source), prototype browser authorization, per-host identity, validated OAuth scopes, local credential storage and revocation. A public GitHub repo alone does not establish eligibility. ChatGPT plans cannot fund AWS inference.
 5. If first-party OpenAI API support is needed, add a server-funded Responses adapter returning the same validated proposal contract. Keep per-provider budgets and user consent independent.
 
@@ -94,10 +96,10 @@ flowchart LR
 | Stage | Deliverable | Exit check |
 | --- | --- | --- |
 | 0 · Local baseline | Current workspace, local accounts, projects, chats, templates, import, export, optional Kimi and CI | Fresh checkout builds. A fictional PDF exports, reimports and restores. Two sessions cannot read each other’s drafts. |
-| 1 · Private dogfood | Use a private master, verify every date, link and title, produce one variant for a real vacancy | Inspect the actual PDF on phone and desktop. Copy text into a plain editor and verify reading order. Record minutes and manual corrections without storing content in the repo. |
-| 2 · Import reliability | Add fixtures for varied DOCX, PDF columns, scanned files and custom section names. Record source spans and unresolved fields. Offer a safe .tex subset as text. | Flag scans and ambiguous dates. On a 20-file authorized set, report per-field accuracy and missed links. Every omission is visible at review. Never execute user LaTeX. |
-| 3 · Role tailoring | Paste a job description, match requirements to evidence, propose one change at a time with a short reason, duplicate the baseline | Test 30 representative requests including prompt injection, absent skills and invented metrics. Unsupported claims must be flagged or turned into questions. |
-| 4 · Layout assistant | Measure rendered blocks, try bounded spacing changes, then request approval for cuts. Add a visual diff and accessible text preview. | No text clipping in the fixture set. Preserve dates, links and experience under every template. Report any two-page result honestly. |
+| 1 · Private evaluation | Three private PDFs passed a local import and export check. Next, verify every date, link and title, then produce one variant for a real vacancy | Inspect the actual PDF on phone and desktop. Copy text into a plain editor and verify reading order. Record minutes and manual corrections without storing content in the repo. |
+| 2 · Import reliability | Extend the existing DOCX and PDF column tests to scanned files and custom headings. Record source spans and unresolved fields. Explore importing a limited .tex subset as text. | Flag scans and ambiguous dates. On a 20-file authorized set, report per-field accuracy and missed links. Every omission is visible at review. Never execute user LaTeX. |
+| 3 · Role tailoring | Duplicate the baseline, match job requirements to evidence and explain which facts support each proposed change | Test 30 representative requests including prompt injection, absent skills and invented metrics. Unsupported claims must be flagged or turned into questions. |
+| 4 · Layout assistant | Automatic fitting, selectable text and approximate change highlights are in place. Verify reading order, font coverage and highlight accuracy on complex documents. | No text clipping in the fixture set. Preserve dates, links and experience under every template. Report any two-page result honestly. |
 | 5 · Invite-only staging | Managed identity or verified email, account recovery and deletion, privacy notice, quotas by spend, monitoring, encrypted backup and tested restore | Prove deletion, rollback, restore and tenant isolation. Verify all paths with Bedrock disabled. Invite only after cost and retention limits are documented. |
 | 6 · Public decision | Review five observed sessions and decide hosting budget, license and ChatGPT integration | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
 

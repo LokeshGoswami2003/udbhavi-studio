@@ -1,0 +1,243 @@
+import { useRef, useState } from 'react'
+import {
+  ArrowRight, BriefcaseBusiness, Check, ChevronRight, CloudUpload, Ellipsis, FileText, LayoutTemplate,
+  LoaderCircle, MessageCircle, NotebookPen, Plus, Search, Upload, UserRound, X,
+} from 'lucide-react'
+import { demoEdit, sample, type ProjectSummary, type Session } from '../shared/resume.ts'
+import { Mark } from './components.tsx'
+
+type StartActions = {
+  notes?: () => void
+  upload: () => void
+  scratch: () => void
+  busy: boolean
+}
+
+function Wordmark() {
+  return <div className="brand" translate="no"><Mark size={32} /><span>Udbhavi</span></div>
+}
+
+export function Loading({ error, retry }: { error: string; retry: () => void }) {
+  return <div className="boot">
+    <Wordmark />
+    {error ? <div role="alert">
+      <h1>We couldn’t open Studio</h1>
+      <p>{error}</p>
+      <button className="primary" onClick={retry}>Retry</button>
+    </div> : <div role="status"><LoaderCircle className="spin" /> Opening your résumés…</div>}
+  </div>
+}
+
+// Use the exact example shown in the editor. The switch is entirely local.
+function Example({ kimi }: { kimi: boolean }) {
+  const [edited, change] = useState(true)
+  const summary = demoEdit.change!.value
+  const firstSentence = summary.indexOf('. ') + 2
+  return <div className="example-desk" aria-label="Example résumé">
+    <div className="example-switch" role="group" aria-label="Compare the sample summary">
+      <button aria-pressed={!edited} onClick={() => change(false)}>Original</button>
+      <button aria-pressed={edited} onClick={() => change(true)}>Revised</button>
+    </div>
+    <div className="example-sheet">
+      <strong>{sample.name}</strong>
+      <p>{sample.role}</p>
+      <div className="example-section">Summary</div>
+      <div className="example-summary" aria-live="polite">
+        {edited ? <>{summary.slice(0,firstSentence)}<mark>{summary.slice(firstSentence)}</mark></> : sample.summary}
+      </div>
+      <div className="example-section">Experience</div>
+      <div className="example-role"><b>{sample.experience[0].title}</b><span>{sample.experience[0].dates}</span></div>
+      <i>{sample.experience[0].subtitle}</i>
+    </div>
+    <div className="example-feedback">
+      <Mark size={24} />
+      <div><b>{kimi ? 'Kimi' : 'Résumé coach'}</b>
+        <p>{edited ? 'Now the reader can see what you built and how much time it saved.' : 'You mention design systems. Could we show the impact of the one you built at Forma?'}</p>
+      </div>
+    </div>
+  </div>
+}
+
+export function Welcome({ notes, upload, scratch, sample: explore, login, browse, busy }: StartActions & {
+  sample: () => void
+  login: () => void
+  browse: () => void
+}) {
+  return (
+    <div className="welcome landing">
+      <div className="home-bar">
+        <Wordmark />
+        <span className="grow" />
+        <button className="try-example" disabled={busy} onClick={explore}>Explore sample</button>
+        <button className="outline" disabled={busy} onClick={login}>Sign in</button>
+      </div>
+      <div className="landing-grid">
+        <div className="landing-copy">
+          <h1>Let’s build your résumé.</h1>
+          <p>{notes
+            ? 'Bring a draft or a few notes. Kimi, your AI résumé coach, can help you find the right words for your experience.'
+            : 'Bring a draft or start with a few questions. See your changes on the page as you go.'}</p>
+          <button className="drop-start" onClick={upload} disabled={busy}>
+            <CloudUpload />
+            <span><b>Import a résumé</b><small>Choose a file or drop it here</small></span>
+            <ArrowRight />
+          </button>
+          <div className="file-hint">PDF, Word, text or a Studio backup · Up to 5 MB</div>
+          <div className="start-alternatives">
+            {notes && <button onClick={notes} disabled={busy}><NotebookPen />Start from rough notes<ChevronRight /></button>}
+            <button onClick={scratch} disabled={busy}><MessageCircle />Start from scratch<ChevronRight /></button>
+            <button className="optional-template" onClick={browse} disabled={busy}><LayoutTemplate />Browse templates<ChevronRight /></button>
+          </div>
+          <p className="file-privacy">Your file opens on this device. Studio receives the details you preview or save.{notes && ' You choose when to share them with Kimi.'}</p>
+        </div>
+        <Example kimi={!!notes} />
+      </div>
+    </div>
+  )
+}
+
+function when(time?: number) {
+  if (!time) return ''
+  const date = new Date(time)
+  const today = new Date()
+  return date.toDateString() === today.toDateString()
+    ? 'Today, ' + date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() !== today.getFullYear() && { year: 'numeric' }) })
+}
+
+export function ProjectList({ projects, open, current, busy, manage, review, compact = false }: {
+  projects: ProjectSummary[]
+  open: (id: string) => void
+  current?: string
+  manage?: (id: string) => void
+  review?: (id: string) => void
+  busy: boolean
+  compact?: boolean
+}) {
+  const [query, search] = useState('')
+  const [sort, setSort] = useState('recent')
+  const searchBox = useRef<HTMLInputElement>(null)
+  const results = useRef<HTMLDivElement>(null)
+  const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
+  const filter = normalize(query.trim()).split(/\s+/)
+  const matches = projects.filter(p => {
+    const text = normalize([p.title, p.role].join(' '))
+    return filter.every(term => text.includes(term))
+  })
+  function clearSearch() {
+    search('')
+    searchBox.current?.focus()
+  }
+  if (sort === 'name') matches.sort((a,b) => a.title.localeCompare(b.title,undefined,{numeric:true}))
+  return <div className={'project-list' + (compact ? ' is-compact' : '')}>
+    <div className="library-tools">
+      {!compact && <h2>All résumés <span>{projects.length}</span></h2>}
+      <div className="library-filter">
+        <Search />
+        <input ref={searchBox} type="search" aria-label="Search résumés" autoComplete="off"
+          placeholder="Search résumés…" value={query} onChange={e=>search(e.target.value)}
+          onKeyDown={e => {
+            if (busy || e.nativeEvent.isComposing) return
+            if (e.key === 'Escape' && query) {
+              e.preventDefault()
+              clearSearch()
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              const rows = results.current?.querySelectorAll<HTMLButtonElement>('.library-row')
+              rows?.[e.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus()
+            } else if (e.key === 'Enter' && matches.length === 1) {
+              e.preventDefault()
+              open(matches[0].id)
+            }
+          }} />
+        {!!query && <button aria-label="Clear search" onClick={clearSearch}><X /></button>}
+      </div>
+      {!compact && <select aria-label="Sort résumés" value={sort} onChange={e=>setSort(e.target.value)}>
+        <option value="recent">Recent</option><option value="name">Name A–Z</option>
+      </select>}
+    </div>
+    <div ref={results} className="library-rows" onKeyDown={e => {
+      if (!(e.target instanceof HTMLButtonElement) || !e.target.matches('.library-row')) return
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      const rows = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.library-row'))
+      const index = rows.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)
+      if (index < 0) searchBox.current?.focus()
+      else rows[index]?.focus()
+    }}>
+      {matches.map(p => <div className="library-line" key={p.id}><button
+        className="library-row"
+        aria-label={p.title}
+        aria-current={current === p.id ? 'true' : undefined}
+        disabled={busy}
+        onClick={() => open(p.id)}
+      >
+        <span className="doc-symbol"><FileText /></span>
+        <span className="library-name"><b>{p.title}</b>
+          <small>{p.sample && p.version === 1 ? 'Sample résumé' : p.role && p.role !== p.title ? p.role : p.version ? 'Version ' + p.version : 'Résumé'}</small>
+        </span>
+        {!compact && p.chats !== undefined && <span className="library-chats">{p.chats} {p.chats === 1 ? 'chat' : 'chats'}</span>}
+        {p.updated && <time dateTime={new Date(p.updated).toISOString()}>{when(p.updated)}</time>}
+        {current === p.id ? <Check aria-label="Current résumé"/> : !manage && <ChevronRight />}
+      </button>
+      {review && p.reviewThread && !(p.sample && p.version === 1) &&
+        <button className="review-link" aria-label={'Review suggestion for ' + p.title} disabled={busy}
+          onClick={() => review(p.id)}>Review</button>}
+      {manage && <button className="icon row-options" disabled={busy} aria-label={'Manage ' + p.title} title="Manage résumé" onClick={()=>manage(p.id)}><Ellipsis /></button>}
+      </div>)}
+      {!matches.length && <div className="no-results" role="status"><Search />No résumés match your search.<button className="quiet" onClick={clearSearch}>Clear search</button></div>}
+    </div>
+  </div>
+}
+
+export function Dashboard({ session, current, account, open, scratch, upload, notes, busy, manage, review, jobCopy }: StartActions & {
+  session: Session
+  current: ProjectSummary
+  account: () => void
+  open: (id: string) => void
+  manage: (id: string) => void
+  review: (id: string) => void
+  jobCopy?: () => void
+}) {
+  const example = !!current.sample && current.version === 1
+  const awaitingReview = !example && current.reviewThread
+  const first = example && session.projects.length === 1
+  return <div className="library">
+    <div className="home-bar">
+      <Wordmark />
+      <span className="grow" />
+      {!session.account && <button className="quiet guest-save" disabled={busy} onClick={account}>Keep my work</button>}
+      <button className="avatar" aria-label="Account" title="Account" onClick={account} disabled={busy}>
+        {session.account ? session.account.name.slice(0,1).toUpperCase() : <UserRound />}
+      </button>
+    </div>
+    <div className="library-content">
+      <div className="library-heading">
+        <h1>Your résumés</h1>
+        <div>
+          <button className="outline" onClick={upload} disabled={busy}><Upload />Import</button>
+          <button className="primary" onClick={scratch} disabled={busy}><Plus />New résumé</button>
+        </div>
+      </div>
+      <div className="library-feature">
+        <div className="continue-block">
+          <span>{awaitingReview ? 'One suggestion is waiting for you' : first ? 'Try the sample' : 'Pick up where you left off'}</span>
+          <h2>{current.title}</h2>
+          <p>{example ? 'Explore a suggested edit and compare both versions.' : current.role && current.role !== current.title ? current.role : 'Last updated ' + when(current.updated)}</p>
+          <button disabled={busy} onClick={()=>(awaitingReview ? review : open)(current.id)}>{awaitingReview ? 'Review suggestion' : example ? 'Explore sample' : 'Continue editing'}<ArrowRight /></button>
+          <div className="page-art" aria-hidden="true"><Mark size={24}/><i/><i/><i/><i/><i/><i/><i/></div>
+        </div>
+        <div className="library-actions">
+          <h2>{first ? 'Get started' : 'Quick actions'}</h2>
+          {notes && <button onClick={notes} disabled={busy}><NotebookPen />Start from rough notes<ChevronRight /></button>}
+          {jobCopy && !example && <button onClick={jobCopy} disabled={busy}><BriefcaseBusiness />Make a copy for a job<ChevronRight /></button>}
+          {first ? <button onClick={scratch} disabled={busy}><MessageCircle />Start from scratch<ChevronRight /></button>
+            : <button onClick={()=>manage(current.id)} disabled={busy}><Ellipsis />Manage this résumé<ChevronRight /></button>}
+        </div>
+      </div>
+      {!first && <ProjectList projects={session.projects} open={open} busy={busy} manage={manage} review={review}/>}
+      {first && <p className="empty-library">Your first résumé will appear here. Start a new résumé or drop a file anywhere on this page.</p>}
+      {!session.account && <p className="guest-copy">You can access your work in this browser for seven days. <button onClick={account}>Save it to an account</button></p>}
+    </div>
+  </div>
+}

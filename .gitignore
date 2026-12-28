@@ -6,6 +6,7 @@ dist/
 *.db*
 *.sqlite*
 *.log
+tmp/
 *.pdf
 *.docx
 *.tex
@@ -21,3 +22,11 @@ playwright-report/
 .vscode/
 .DS_Store
 *.tgz
+
+# Local captures and generated reports
+/docs/*.png
+/screenshots/
+/output/
+/blob-report/
+*.webm
+*.trace.zip

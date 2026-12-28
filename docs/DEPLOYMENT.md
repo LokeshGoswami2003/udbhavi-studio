@@ -49,3 +49,18 @@ BEDROCK_MODEL_ID=in.moonshotai.kimi-k3.1
 For a broken external check, inspect proxy TLS, DNS and local health first. If the app is unhealthy, use an authorized SSM session to relink /opt/studio/current to the known good release under /opt/studio/releases, restart studio, and repeat both health probes. The activation script performs this automatically only for a failed local check with a previous release. Switching code cannot reverse data changes. Stop writes and use the tested backup procedure if a future migration is incompatible. Prefer additive migrations until old releases are retired.
 
 For unexpected inference spend, disable ENABLE_BEDROCK in the service environment and restart the service. Restrict the instance role if necessary. The local editor, imports and PDF remain available. Billing alarms do not enforce hard spend limits.
+
+
+## Verified local backups
+
+Run `npm run backup -- /private/encrypted/studio-2026-12-27` from the deployed release with `DATA_DIR` set to the live data directory. Supply a new directory under an existing restricted parent for each run. The command uses the SQLite backup API, checks integrity, foreign keys and current versions, then writes a VERIFIED marker. An existing destination fails closed. Treat missing markers as incomplete backups.
+
+The snapshot contains account records, password hashes, session digests, chat logs and résumé contents. Use encrypted storage and restrict access. The command provides no encryption, schedule or off-host transfer. Define backup expiry and account deletion handling before storing real applicant data.
+
+For a rehearsal, copy a verified snapshot to a new isolated directory. Run the matching release against that copy with Bedrock disabled and no public traffic. Confirm the expected project, version history and export with a fictional test account. Revoke restored sessions and reconcile deletions before making any restored database available to users. Record elapsed recovery time. Never replace a live database in place while the app is running.
+
+## Optional Kimi check
+
+CI runs without AWS credentials. Use fictional applicant details for any live staging check.
+
+Chat may use up to three billable attempts in one turn. Forward streaming responses without buffering. Check that the chat shows progress before the final project arrives and that stopping a pending turn cancels upstream work. The JSON endpoint remains available for clients that omit the streaming Accept header.
