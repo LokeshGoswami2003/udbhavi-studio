@@ -123,4 +123,30 @@ test('project dates, credential issuers and additional sections stay distinct', 
   assert.match(r.custom1![0].title,/Malayalam/)
   assert.match(r.custom5![0].title,/weekends/)
   assert.equal(r.titles?.custom3,'COURSEWORK')
+  const paren = mapText('Maya Nair\nPROJECTS\nTicket Trend Notebook (2025)\nPython, SQL\n• Built a notebook.\nSurvey 2025\n• Analyzed responses.')
+  assert.equal(paren.projects[0].title, 'Ticket Trend Notebook')
+  assert.equal(paren.projects[0].dates, '2025')
+  assert.equal(paren.projects[1].title, 'Survey 2025')
+  assert.equal(paren.projects[1].dates, '')
+})
+
+test('draft skips unsupported headline words calmly and names what was left out', async () => {
+  const notes = 'Alex Patel. alex@example.org. Looking for a customer success manager job. Store Manager at Harborview Goods (2021-2024). Handled daily customer escalations.'
+  const response = {
+    text: 'Which escalation stood out most?',
+    resume: {
+      name: 'Alex Patel',
+      role: 'Customer Success Candidate',
+      contact: 'alex@example.org',
+      experience: [{ title: 'Store Manager', subtitle: 'Harborview Goods', dates: '2021-2024', details: 'Handled daily customer escalations.' }],
+    },
+  }
+  const result = await draftResume(
+    { mode: 'draft', text: notes, resume: blank() },
+    () => {},
+    async () => JSON.stringify(response),
+  )
+  assert.equal(result.resume.role, '')
+  assert.match(result.text, /I skipped wording not in your notes: headline \(“candidate”\)\./i)
+  assert.doesNotMatch(result.text, /couldn’t verify/i)
 })

@@ -1302,16 +1302,23 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   const seed = input.resume
   const source = [input.text, seed.role].join('\n')
   const evidence = input.mode === 'draft' ? workEvidence(input.text) : source
-  const omitted = new Set<string>()
+  const omitted = new Map<string, string[]>()
+  const noteOmitted = (label: string, sample?: string) => {
+    const list = omitted.get(label) ?? []
+    const clean = sample?.trim().replace(/\s+/g, ' ').slice(0, 40)
+    if (clean && !list.includes(clean) && list.length < 3) list.push(clean)
+    omitted.set(label, list)
+  }
   // Keep the strict interpreter for individual fields. Only the first-draft
   // workflow may salvage verified parts for the applicant's review.
-  function verified(label: string, check: () => void) {
+  function verified(label: string, check: () => void, sample?: string) {
     try {
       check()
       return true
     } catch (error) {
       if (!recover || input.mode !== 'draft' || !(error instanceof RevisionNeeded)) throw error
-      omitted.add(label)
+      const detail = error.message.match(/Unsupported:\s*([^.]+)\./i)?.[1]
+      noteOmitted(label, detail ?? sample)
       return false
     }
   }
@@ -1333,7 +1340,7 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
         const kept = parts.filter(skill => verified('skills', () => {
           checkEvidence(skill, evidence)
           checkSkills(skill, evidence, true)
-        }))
+        }, skill))
         if (!kept.length) return []
         const prefix =
           label &&
@@ -1359,7 +1366,7 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
       }
       if (key !== 'contact' && key !== 'name') checkEvidence(value, source, '', key)
       else checkIdentity(value, source)
-    })) {
+    }, value)) {
       delete resume[key]
       if (key === 'credentials') delete resume.credentialLinks
       continue
@@ -1516,8 +1523,11 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   }
   const notes = [text]
   if (omitted.size) {
-    const fields = [...omitted].map(k => k === 'role' ? 'headline' : k.startsWith('custom') ? 'extra section' : k)
-    notes.unshift('Please check the ' + fields.join(' and ') + '. I left out wording I couldn’t verify.')
+    const details = [...omitted.entries()].map(([k, items]) => {
+      const name = k === 'role' ? 'headline' : k.startsWith('custom') ? 'extra section' : k
+      return items.length ? `${name} (“${items.join('”, “')}”)` : name
+    })
+    notes.unshift('I skipped wording not in your notes: ' + details.join('; ') + '.')
   }
   if (restored.length)
     notes.push(

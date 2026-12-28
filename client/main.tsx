@@ -302,6 +302,9 @@ function App() {
   const [links, setLinks] = useState<string[]>([])
   const [source, setSource] = useState('')
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (error || conflict) setNotice(undefined)
+  }, [error, conflict])
   const [busy, setBusy] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const initial = useRef(false)
@@ -1173,7 +1176,14 @@ function App() {
       {welcome ? (
         <Welcome
           busy={busy}
-          begin={text => { open('notes'); setNotes(text) }}
+          begin={text => {
+            setNotes(text)
+            if (session.account) open('notes')
+            else {
+              afterAuth('notes')
+              setModal('login')
+            }
+          }}
           paste={text => importDraft(new File([text], 'My résumé.txt', { type: 'text/plain' }))}
           notes={session.bedrock ? () => open('notes') : undefined}
           upload={upload}
@@ -1589,7 +1599,7 @@ function App() {
                 <textarea
                   name="notes"
                   maxLength={24000}
-                  rows={6}
+                  rows={8}
                   placeholder="I’m applying for a customer support role. At the library, I helped visitors and trained two new volunteers."
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

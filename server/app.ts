@@ -789,7 +789,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
                 before: reply.change ? readField(p.resume, reply.change) : undefined },
             ],
           })
-          if (streaming) res.end(eventLine({ project: created }))
+          if (streaming && res.headersSent) res.end(eventLine({ project: created }))
           else res.json(created)
           return
         }
@@ -834,7 +834,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       }
     }
     const saved = store.save(owner, p, reason)
-    if (streaming) res.end(eventLine({ project: saved }))
+    if (streaming && res.headersSent) res.end(eventLine({ project: saved }))
     else res.json(saved)
   })
   api.use(() => {

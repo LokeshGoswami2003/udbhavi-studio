@@ -307,7 +307,7 @@ function parseEntries(input: ImportLine[], section: (typeof sections)[number], s
     }
     // Word exports separate the entry title and year with a middle dot.
     // Keep a year in the title unless it has a clear date separator.
-    const separateYear = /(?:\t|\s[·|]\s+)(?:19|20)\d{2}$/.test(text)
+    const separateYear = /(?:\t|\s[·|]\s+)(?:19|20)\d{2}$|\s+\((?:19|20)\d{2}\)$/.test(text)
     const { body, dates } =
       !isBullet || education || !last
         ? dateParts(text, education || separateYear)
@@ -400,6 +400,13 @@ function parseEntries(input: ImportLine[], section: (typeof sections)[number], s
       const primary = projects && url ? stripMatchingLink(first, url) : first
       entry.title =
         clean(projects && !studio ? primary.replace(titleLink, '') : primary) || clean(primary)
+      if (projects && !entry.dates) {
+        const year = entry.title.match(/\s+\(((?:19|20)\d{2})\)$/)
+        if (year) {
+          entry.title = entry.title.slice(0, year.index).trim()
+          entry.dates = year[1]
+        }
+      }
       entry.subtitle = pieces.join(' · ')
       if (url) {
         entry.link = url

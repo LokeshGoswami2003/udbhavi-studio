@@ -338,3 +338,66 @@ test('a cancelled or oversized preview does not block the next document', async 
   assert.equal(next.layout.pages, 1)
   assert.equal(next.pdf.subarray(0, 5).toString(), '%PDF-')
 })
+
+test('natural chat copy request with inline role returns valid JSON project when streaming without deltas', async (t) => {
+  const previous = process.env.ENABLE_BEDROCK
+  process.env.ENABLE_BEDROCK = 'true'
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_BEDROCK
+    else process.env.ENABLE_BEDROCK = previous
+  })
+  const { app, store } = buildApp(':memory:', false, async () => {
+    throw new Error('should not call model for copy-only clarification')
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    store.db.close()
+  })
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api'
+  const sRes = await fetch(url + '/session')
+  let cookie = sRes.headers.get('set-cookie')!.split(';')[0]
+  await sRes.json()
+  const up = await fetch(url + '/account/signup', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Alex', email: 'alex.copy@example.org', password: randomUUID() }),
+  })
+  cookie = up.headers.get('set-cookie')?.split(';')[0] ?? cookie
+  assert.equal(up.status, 200)
+  const createdRes = await fetch(url + '/projects', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Alex Patel', resume: sample }),
+  })
+  const base: Project = await createdRes.json()
+  const res = await fetch(url + '/projects/' + base.id, {
+    method: 'POST',
+    headers: {
+      cookie,
+      'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson',
+    },
+    body: JSON.stringify({
+      type: 'chat',
+      ai: true,
+      direct: true,
+      version: 1,
+      revision: 0,
+      turnId: randomUUID(),
+      thread: base.threads[0].id,
+      allowImages: false,
+      text: 'Can you make a copy of this résumé for a Customer Success job at Northstar Cloud? They want onboarding, Zendesk, Salesforce CRM, and quarterly business reviews.',
+    }),
+  })
+  assert.equal(res.status, 200)
+  const raw = await res.text()
+  const payload = JSON.parse(raw)
+  assert.equal(payload.jobCopy, true)
+  assert.equal(payload.originalId, base.id)
+  assert.ok(payload.resume?.role !== undefined, 'Expected direct Project object, not wrapped { project }')
+  assert.match(payload.threads[0].jobDescription, /Northstar Cloud/)
+  assert.match(payload.title, /Customer Success job at Northstar Cloud/)
+  assert.equal(store.db.prepare('SELECT count FROM usage').get()?.count ?? 0, 0)
+})

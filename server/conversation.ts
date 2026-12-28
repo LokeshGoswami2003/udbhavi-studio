@@ -98,9 +98,15 @@ export function copyPlan(text: string, history: Message[], attached?: string) {
   if (!explicit && !pasted) return
   if (!explicit && /\b(?:in place|this (?:document|version)|edit (?:my |the )?original)\b/i.test(intro)) return
   const prior = sinceReset(history).findLast(m => m.from === 'you' && splitPosting(m.text))
-  const job = pasted?.posting ?? attached ?? (prior && splitPosting(prior.text)?.posting)
+  const inlineJob =
+    explicit && !pasted && !attached && !prior
+      ? intro.match(
+          /\bfor (?:a|an|the) ((?!(?:this|that|same|new|separate|different|tailored|specific|particular|other|another)\b)(?!(?:job|role|position|opening|posting)\b[.?!) ]*$)[^.!?]*\b(?:job|role|position|opening|posting)\b[\s\S]*)/i,
+        )?.[1]?.trim()
+      : undefined
+  const job = pasted?.posting ?? attached ?? (prior && splitPosting(prior.text)?.posting) ?? (inlineJob && inlineJob.length >= 12 ? inlineJob : undefined)
   const label = job?.replace(/^(?:job (?:posting|description)|jd)\s*:\s*/i, '')
-    .split(/\r?\n|[.!?]\s/)[0].trim().slice(0, 54)
+    .split(/\r?\n|[.!?]\s|\?$/)[0].trim().slice(0, 54)
   const edit = /\b(?:tailor|rewrite|edit|adapt|shorten|polish|update|improve|revise|align|match|highlight|change|add|remove|emphasize|reorder)\b/i.test(intro)
   const summary = /\b(?:just|only) (?:my |the )?summary\b|\bsummary only\b/i.test(intro)
   return { job, label, edit, summary, intro, pasted: !!pasted }

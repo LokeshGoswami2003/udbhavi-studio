@@ -574,14 +574,47 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
   )
 }
 
-function DesignSummary({ resume }: { resume: Resume }) {
+function DesignSummary({ resume, before }: { resume: Resume; before?: string }) {
+  let prev: Resume | undefined
+  if (before) {
+    try { prev = JSON.parse(before) as Resume } catch { prev = undefined }
+  }
+  const diffs: string[] = []
+  if (prev && prev.name !== undefined) {
+    const prevFirst = sectionOrder(prev).find(key => prev![key]?.length)
+    const nextFirst = sectionOrder(resume).find(key => resume[key]?.length)
+    if (prevFirst !== nextFirst && nextFirst) diffs.push(sectionName(resume, nextFirst) + ' first')
+    else if (sectionOrder(prev).join(',') !== sectionOrder(resume).join(',')) diffs.push('Section order updated')
+    if ((prev.accent ?? '') !== (resume.accent ?? '') && resume.accent) diffs.push(resume.accent + ' accent')
+    if ((prev.headings ?? '') !== (resume.headings ?? '') && resume.headings && resume.headings !== 'Template')
+      diffs.push(resume.headings.toLowerCase() + ' headings')
+    if ((prev.typeface ?? '') !== (resume.typeface ?? '') && resume.typeface) diffs.push(resume.typeface + ' font')
+    if ((prev.alignment ?? '') !== (resume.alignment ?? '') && resume.alignment && resume.alignment !== 'Template')
+      diffs.push(resume.alignment.toLowerCase() + ' alignment')
+    if ((prev.structure?.header ?? '') !== (resume.structure?.header ?? '') && resume.structure?.header)
+      diffs.push(resume.structure.header.toLowerCase() + ' header')
+    if ((prev.structure?.sections ?? '') !== (resume.structure?.sections ?? '') && resume.structure?.sections)
+      diffs.push(resume.structure.sections === 'Side labels' ? 'side headings' : 'full-width sections')
+    if ((prev.structure?.entries ?? '') !== (resume.structure?.entries ?? '') && resume.structure?.entries)
+      diffs.push(resume.structure.entries === 'Inline' ? 'inline job details' : 'stacked job details')
+    if (!!prev.compact !== !!resume.compact) diffs.push(resume.compact ? 'compact spacing' : 'standard spacing')
+    if ((prev.lineSpacing ?? '') !== (resume.lineSpacing ?? '') && resume.lineSpacing) {
+      const a = Number(prev.lineSpacing), b = Number(resume.lineSpacing)
+      diffs.push(!Number.isNaN(a) && !Number.isNaN(b) ? (b > a ? 'more line spacing' : 'tighter line spacing') : 'adjusted line spacing')
+    }
+    if ((prev.sectionGap ?? '') !== (resume.sectionGap ?? '') && resume.sectionGap) {
+      const a = Number(prev.sectionGap), b = Number(resume.sectionGap)
+      diffs.push(!Number.isNaN(a) && !Number.isNaN(b) ? (b > a ? 'more section space' : 'tighter section space') : 'adjusted section spacing')
+    }
+    if (!diffs.length && prev.template !== resume.template) diffs.push(resume.template + ' template')
+  }
   const first = sectionOrder(resume).find(key => resume[key]?.length)
-  const details = [
+  const fallback = [
     first && sectionName(resume, first) + ' first',
     resume.structure?.sections === 'Side labels' ? 'side headings' : 'full-width sections',
     resume.structure?.entries === 'Inline' ? 'inline job details' : 'stacked job details',
   ].filter(Boolean)
-  return <><b>{details.join(' · ')}</b><span>Your wording and links stay the same.</span></>
+  return <><b>{(diffs.length ? diffs : fallback).slice(0, 4).join(' · ')}</b><span>Your wording and links stay the same.</span></>
 }
 
 function Suggestion({
@@ -623,7 +656,7 @@ function Suggestion({
       )}
       {m.designOnly && !m.status && !before && (
         <div className="layout-note">
-          <DesignSummary resume={JSON.parse(m.change.value)} />
+          <DesignSummary resume={JSON.parse(m.change.value)} before={m.before} />
           <button type="button" className="mobile quiet" onClick={showPreview}>View PDF</button>
         </div>
       )}
