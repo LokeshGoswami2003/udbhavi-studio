@@ -458,7 +458,10 @@ function expandCorrectionUnits(text: string) {
   // other sentence or from the proposed model output.
   return correctionCue.test(text) ? text.replace(sharedUnit, '$1$3$2$3') : text
 }
-const quantityKey = (token: string) => normalizeFigure(token).toLowerCase()
+const quantityKey = (token: string) =>
+  normalizeFigure(token)
+    .toLowerCase()
+    .replace(/(second|minute|hour|day|week|month|year|crore|lakh)s$/, '$1')
 function quantities(text: string) {
   const counts = new Map<string, number>()
   for (const token of text.match(quantityPattern) ?? []) {
@@ -469,12 +472,26 @@ function quantities(text: string) {
 }
 
 function stemWord(word: string) {
+  if (word === 'internship' || word === 'internships') return 'intern'
   if (word.length < 4 || /[+#]/.test(word)) return word
   return word
     .replace(/(?:ation|ition|ization|isation|ment|ness|ance|ence|ings?|ers?|ors?|ies|ied|ed|es|s)$/, (suffix) =>
       suffix === 'ies' || suffix === 'ied' ? 'y' : '',
     )
     .replace(/(?<=.{3})e$/, '')
+}
+
+const smallWords = new Set(['of', 'and', 'for', 'to', 'in', 'at', 'on', 'the', 'a', 'an', 'by', 'or'])
+function titleCaseIfLower(value: string) {
+  if (!/[a-z]/.test(value) || value !== value.toLowerCase()) return value
+  const words = value.split(/\s+/)
+  return words
+    .map((word, idx) =>
+      idx > 0 && idx < words.length - 1 && smallWords.has(word)
+        ? word
+        : word.replace(/^[a-z]/, (ch) => ch.toUpperCase()),
+    )
+    .join(' ')
 }
 
 function checkTerms(value: string, source: string, allowInflection = false) {
@@ -484,7 +501,7 @@ function checkTerms(value: string, source: string, allowInflection = false) {
   const unsupported = words(value.replace(/(?:^|\n)[^:\n]{1,40}:\s+/g, ' ')).filter(
     (w) =>
       !known.has(w) &&
-      !(stems && w.length >= 4 && stems.has(stemWord(w))) &&
+      !(stems && w.length >= 3 && stems.has(stemWord(w))) &&
       !['and', 'with', 'of', 'the', 'in', 'for'].includes(w),
   )
   if (unsupported.length)
@@ -514,7 +531,7 @@ function checkSkills(value: string, source: string, allowInflection = false) {
     tokens(body).some(
       (t) =>
         !known.has(t) &&
-        !(stems && t.length >= 4 && !/[.+#]/.test(t) && stems.has(stemWord(t))) &&
+        !(stems && t.length >= 3 && !/[.+#]/.test(t) && stems.has(stemWord(t))) &&
         !['and', 'with', 'of', 'the', 'in', 'for'].includes(t),
     )
   )
@@ -544,20 +561,29 @@ function checkTools(value: string, source: string) {
     checkTerms(names.join(' '), source)
   } catch (error) {
     if (!(error instanceof RevisionNeeded)) throw error
-    throw new ScopeConflict('Remove unsupported tools. Only name tools the applicant has used.',
-      'I left that requirement out because I couldn’t confirm it from your experience.')
+    const detail = error.message.match(/Unsupported:\s*([^.]+)\./i)?.[1]
+    const shown = detail
+      ?.split(/,\s*/)
+      .map((item) => names.find((n) => n.toLowerCase() === item.toLowerCase()) ?? item)
+      .join(', ')
+    throw new ScopeConflict(
+      'Remove unsupported tools. Only name tools the applicant has used.',
+      shown
+        ? 'I didn’t add ' + shown + ' because it isn’t in your résumé.'
+        : 'I left out a tool I couldn’t find in your résumé.',
+    )
   }
 }
 
-function checkEmployment(item: Entry, source: string, chat = false) {
+function checkEmployment(item: Entry, source: string, chat = false, allowInflection = false) {
   // A chat update may correct spelling ("system analyse" → "Systems Analyst").
   // A title explicitly tied to the employer still takes precedence over a goal.
-  if (!chat) checkTerms(item.title + ' ' + item.subtitle, source)
+  if (!chat) checkTerms(item.title + ' ' + item.subtitle, source, allowInflection)
   const company = item.subtitle.split(/\s+[|·–—]\s+/)[0].trim().toLowerCase()
   if (!company) return
   const clauses = source.toLowerCase().split(/[\n;]|(?<=[.!?])\s+/)
   const held = clauses.filter(line => line.includes(company) && /\b(?:worked as|was|employed as|served as) (?:an? )?.+ (?:at|for|with) /.test(line))
-  if (held.length) checkTerms(item.title, held.join(' '))
+  if (held.length) checkTerms(item.title, held.join(' '), allowInflection)
 }
 
 function checkEvidence(
@@ -1383,15 +1409,15 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   for (const key of lists) {
     if (input.mode === 'draft' && resume[key]) {
       resume[key] = resume[key].filter(item => verified(key, () => {
-        if (key === 'experience') checkEmployment(item, evidence)
-        else checkTerms(item.title + ' ' + item.subtitle, evidence)
+        if (key === 'experience') checkEmployment(item, evidence, false, true)
+        else checkTerms(item.title + ' ' + item.subtitle, evidence, true)
         checkEvidence([item.title, item.subtitle, item.dates].join('\n'), evidence)
         item.details = item.details.split('\n').filter(line => verified('work details', () => {
           checkProse(line)
           checkTools(line, evidence)
           checkEvidence(line, evidence, '', key + ' entry')
-        })).join('\n')
-      }))
+        }, line)).join('\n')
+      }, item.title))
     }
     for (const item of resume[key] ?? []) {
       if (input.mode === 'draft') checkProse(item.details)
@@ -1401,7 +1427,7 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
         '',
         `${key} entry`,
       )
-      checkTerms(item.title + ' ' + item.subtitle, source)
+      checkTerms(item.title + ' ' + item.subtitle, source, input.mode === 'draft')
       checkLink(item.link, linkSource)
       for (const url of item.extraLinks ?? []) checkLink(url, linkSource)
     }
@@ -1416,8 +1442,11 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   const next = schema.parse({
     ...seed,
     ...resume,
-    name: input.mode === 'draft' && seed.name ? seed.name : resume.name || seed.name,
-    role: input.mode === 'draft' && seed.role ? seed.role : resume.role || seed.role,
+    name: input.mode === 'draft' && seed.name ? seed.name : input.mode === 'draft' ? titleCaseIfLower(resume.name || seed.name) : resume.name || seed.name,
+    role: input.mode === 'draft' && seed.role ? seed.role : input.mode === 'draft' ? titleCaseIfLower(resume.role || seed.role) : resume.role || seed.role,
+    ...(input.mode === 'draft' && resume.experience && {
+      experience: resume.experience.map(item => ({ ...item, title: titleCaseIfLower(item.title) })),
+    }),
     contact: resume.contact || seed.contact,
   })
   // Model extraction must not silently replace populated local content with

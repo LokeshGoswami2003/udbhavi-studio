@@ -150,3 +150,86 @@ test('draft skips unsupported headline words calmly and names what was left out'
   assert.match(result.text, /I skipped wording not in your notes: headline \(“candidate”\)\./i)
   assert.doesNotMatch(result.text, /couldn’t verify/i)
 })
+
+test('fresh-grad drafts preserve casual internships, CSV/CSVs skills and title-case lowercase names/titles', async () => {
+  const priyaNotes =
+    'hi im priya verma, graduating in 2026 with B.Sc. Computer Science from Pune University. built a campus events site using React and SQLite with 2 friends (github.com/priya-verma-demo/campus-events). did a 2 month summer internship at BrightLeaf Retail helping clean sales CSVs in Excel and Python. priya.verma.demo@example.com | Pune, India'
+  const priyaRes = {
+    text: 'Which part of the campus events site did you build?',
+    resume: {
+      name: 'priya verma',
+      role: '',
+      contact: 'priya.verma.demo@example.com | Pune, India',
+      experience: [
+        {
+          title: 'summer intern',
+          subtitle: 'BrightLeaf Retail',
+          dates: '2 months',
+          details: 'Helped clean sales CSVs using Excel and Python.',
+        },
+      ],
+      projects: [
+        {
+          title: 'Campus Events Site',
+          subtitle: 'React, SQLite',
+          dates: '',
+          details: 'Built a campus events site with two friends using React and SQLite.',
+          link: 'https://github.com/priya-verma-demo/campus-events',
+        },
+      ],
+      education: [{ title: 'B.Sc. Computer Science', subtitle: 'Pune University', dates: 'Expected 2026', details: '' }],
+      skills: 'Tools: Excel, Python, CSV cleaning, React, SQLite',
+    },
+  }
+  const result = await draftResume(
+    { mode: 'draft', text: priyaNotes, resume: blank() },
+    () => {},
+    async () => JSON.stringify(priyaRes),
+  )
+  assert.equal(result.resume.name, 'Priya Verma')
+  assert.equal(result.resume.experience.length, 1)
+  assert.equal(result.resume.experience[0].title, 'Summer Intern')
+  assert.match(result.resume.skills, /CSV cleaning/i)
+  assert.doesNotMatch(result.text, /skipped wording/i)
+
+  const alexLower = await draftResume(
+    {
+      mode: 'draft',
+      text: 'i am alex patel, looking for a customer success manager job. worked at Harborview Goods as store manager.',
+      resume: blank(),
+    },
+    () => {},
+    async () =>
+      JSON.stringify({
+        text: 'What stood out most?',
+        resume: {
+          name: 'alex patel',
+          role: 'customer success manager',
+          experience: [{ title: 'store manager', subtitle: 'Harborview Goods', dates: '', details: 'Managed store.' }],
+        },
+      }),
+  )
+  assert.equal(alexLower.resume.name, 'Alex Patel')
+  assert.equal(alexLower.resume.role, 'Customer Success Manager')
+  assert.equal(alexLower.resume.experience[0].title, 'Store Manager')
+})
+
+test('unsupported tool refusals name the blocked tool instead of mentioning a requirement', async () => {
+  const reply = await suggest(
+    {
+      ...sample,
+      experience: [],
+      projects: [{ title: 'Campus Events Site', subtitle: 'React, SQLite', dates: '', details: 'Built with React and SQLite.' }],
+    },
+    'Make my campus project sound punchier',
+    [],
+    () => {},
+    async () =>
+      JSON.stringify({
+        text: 'Updated your project.',
+        edits: [{ op: 'set', path: 'projects.0.details', value: 'Built with React, SQLite and Tableau.' }],
+      }),
+  )
+  assert.doesNotMatch(reply.text, /that requirement/i)
+  assert.match(reply.text, /tableau/i)
+})
