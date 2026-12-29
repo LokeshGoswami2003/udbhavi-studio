@@ -1383,9 +1383,15 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   const evidence = input.mode === 'draft' ? workEvidence(input.text) : source
   const excluded = exclusions(input.text)
   const omitted = new Map<string, string[]>()
+  const trimQuote = (text: string, max = 44) => {
+    const value = text.trim().replace(/\s+/g, ' ')
+    if (value.length <= max) return value
+    const cut = value.lastIndexOf(' ', max - 1)
+    return value.slice(0, cut >= max / 2 ? cut : max - 1).trimEnd() + '…'
+  }
   const noteOmitted = (label: string, sample?: string) => {
     const list = omitted.get(label) ?? []
-    const clean = sample && !excluded(sample) && sample.trim().replace(/\s+/g, ' ').slice(0, 40)
+    const clean = sample && !excluded(sample) ? trimQuote(sample) : undefined
     if (clean && !list.includes(clean) && list.length < 3) list.push(clean)
     omitted.set(label, list)
   }

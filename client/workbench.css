@@ -1250,6 +1250,16 @@ dialog.wide:has(.review) {
 .chat-tools [role='group'] svg {
   color: #436357;
 }
+@media (min-width: 761px) and (max-height: 760px) {
+  .chat-tools [role='group'] {
+    padding: 6px;
+    gap: 1px;
+  }
+  .chat-tools [role='group'] button {
+    min-height: 32px;
+    padding-block: 4px;
+  }
+}
 .suggest-head {
   overflow-wrap: anywhere;
 }

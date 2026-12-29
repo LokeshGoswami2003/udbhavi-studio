@@ -399,6 +399,8 @@ header .export { gap: 6px; }
 .goal-back { max-width: 100%; font-size: 13px; color: var(--green); }
 .goal-back span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .first-help { margin-top: 7px; padding-left: 0; min-height: 36px; }
+.landing-copy .image-choice { margin-top: 12px; align-items: flex-start; font-weight: 400; font-size: 13px; line-height: 1.45; }
+.landing-copy .image-choice input { margin-top: 3px; flex-shrink: 0; }
 .secondary-start { display: flex; gap: 16px; flex-wrap: wrap; }
 .secondary-start button { gap: 6px; font-size: 13px; padding: 4px 0; min-height: 36px; }
 .secondary-start button + button { border: none; }
@@ -437,8 +439,8 @@ header .export { gap: 6px; }
 @media (max-width: 760px) {
   .fields select { min-height: 44px; font-size: 16px; }
   .first-message { padding: 10px; }
-  .notice-region { top: 112px; left: auto; right: 12px; transform: none; width: max-content; max-width: calc(100vw - 24px); }
-  .notice-region span { display: block; text-align: center; padding: 7px 12px; font-size: 12px; }
+  .notice-region { top: auto; bottom: max(170px, calc(env(safe-area-inset-bottom) + 168px)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); }
+  .notice-region span { display: block; white-space: normal; text-align: center; padding: 7px 12px; font-size: 12px; }
   .quick-chips .mobile { display: inline-flex; }
   .quick-chips:has(.mobile:only-child) .mobile { flex: 0 0 auto; }
   .view-preview .mobile.back { align-items: center; width: calc(100% - 14px); justify-content: space-between; }

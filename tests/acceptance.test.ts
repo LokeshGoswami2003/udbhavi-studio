@@ -341,3 +341,31 @@ test('prose proposals recover cleanly without saving sign-off lines, and bad dra
   assert.match(partial.change?.value ?? '', /Hindi, English/)
   assert.doesNotMatch(partial.change?.value ?? '', /Excel/)
 })
+
+test('skipped draft notes trim on word boundaries with ellipsis', async () => {
+  const result = await draftResume(
+    {
+      mode: 'draft',
+      text: 'Ira Paul. Cashier at Sun Mart (2020-2022). Helped shoppers with returns.',
+      resume: blank(),
+    },
+    () => {},
+    async () =>
+      JSON.stringify({
+        text: 'What stood out most?',
+        resume: {
+          name: 'Ira Paul',
+          experience: [
+            {
+              title: 'Cashier',
+              subtitle: 'Sun Mart',
+              dates: '2020-2022',
+              details: 'Helped shoppers with returns.\nBuilt automated forecasting spreadsheets in Tableau for quarterly reviews.',
+            },
+          ],
+        },
+      }),
+  )
+  assert.match(result.text, /work details \(“[^”]*…?”\)/)
+  assert.doesNotMatch(result.text, / “[^”]*\s”/)
+})
