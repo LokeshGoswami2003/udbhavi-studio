@@ -162,6 +162,7 @@ Over multiple end-to-end UAT rounds (using fictional applicants across first-tim
 | `a887d0a` | 2026-12-29 | Preserved casual internships, CSV stems, and title casing in rough-notes drafts |
 | `2c1479d` | 2026-12-29 | Resolved remaining UAT trust, destination, export, Word pagination, accessibility, shared-limit & skills-rewrite findings; added `smoke-resume.mjs` and `shared/job.ts` |
 | `9e94df4` | 2026-12-29 | Mobile toast placement above composer, Welcome checkbox spacing, short-screen Chat tools menu, word-boundary truncation with ellipsis on skipped quotes |
+| `02f35e7` | 2026-12-29 | [Pre-deployment cleanup](RELEASE-NOTES.md) covering import performance, browser caching, guest sessions, PDF worker recovery and archive verification |
 
 ---
 
@@ -183,10 +184,10 @@ Use **fictional** applicant details for every live demo (never personal résumé
 ### Tracked automated checks in this repository
 
 - **Type & release hygiene:** `npm run check` (`tsc --noEmit`) and `npm run check:release` (paths, credential patterns, allowed `.env` keys, archive contents).
-- **Tracked unit tests (`npm test`):** **36** tests across 4 files — [acceptance.test.ts](../tests/acceptance.test.ts) (14), [app.test.ts](../tests/app.test.ts) (13), [guidance.test.ts](../tests/guidance.test.ts) (5), [import-links.test.ts](../tests/import-links.test.ts) (4).
-- **Tracked browser tests (`npm run test:e2e`):** **19** Playwright scenarios in [workspace.spec.ts](../tests/workspace.spec.ts) running against the production `dist/` bundle and an in-memory SQLite database.
+- **Tracked unit tests (`npm test`):** **41** tests across 4 files — [acceptance.test.ts](../tests/acceptance.test.ts) (14), [app.test.ts](../tests/app.test.ts) (16), [guidance.test.ts](../tests/guidance.test.ts) (6), [import-links.test.ts](../tests/import-links.test.ts) (5).
+- **Tracked browser tests (`npm run test:e2e`):** **21** Playwright scenarios in [workspace.spec.ts](../tests/workspace.spec.ts) running against the production `dist/` bundle and an in-memory SQLite database.
 - **Opt-in live Bedrock check:** `node --env-file-if-exists=.env scripts/smoke-resume.mjs --live` (hard-capped at 8 calls; verifies rough-notes drafting, skills preview rewrite, and job-specific partial introduction against live Kimi K3.1).
-- **Latest checkpoint verification (commit `2c1479d`):**
+- **Earlier checkpoint verification (commit `2c1479d`):**
   - TypeScript, release scan, and production Vite build passed (non-blocking `~538 kB` chunk warning).
   - Tracked and extended local unit suites, Playwright suite (`68/68` locally after updating **Filter layouts**), both offline UAT replay scripts (`23/23` and `22/22`), live Bedrock smoke test (`3/3` in 6 calls), and desktop Microsoft Word 16.0 spot-checks (4 single-page DOCX exports preserving all links) all passed.
   - Commit `9e94df4` followed with focused CSS/UI polish and skipped-quote word-boundary tests.
@@ -197,5 +198,4 @@ Use **fictional** applicant details for every live demo (never personal résumé
 - **Operations & backups:** Provision staging, encrypted off-host scheduled runs of `npm run backup`, restore rehearsals, spend alarms, and structured error/latency monitoring (never logging prompts or résumé text).
 - **Licensing:** Choose and add a repository-wide open-source license if distributing broadly (bundled font licenses live under `public/` and `server/fonts/`).
 - **CI test expansion:** Promote any additional desired regression scenarios into the tracked `tests/` suite so clean clones run them automatically in GitHub Actions.
-- **Bundle polish:** Optionally code-split the main client bundle to clear Vite's 500 kB chunk warning.
 - **Real-device checks:** Validate keyboard, screen-reader (NVDA/VoiceOver), and mobile touch-keyboard behavior on physical devices beyond browser emulation.

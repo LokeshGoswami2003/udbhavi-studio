@@ -4,6 +4,8 @@ Describe your work to Kimi, watch your résumé update and export the PDF you se
 
 [Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Deployment runbook](docs/DEPLOYMENT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
+**Planning a hosted release?** Start with the [launch assessment and implementation order](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md). Social login, email codes and managed PostgreSQL are proposed next steps. The instructions below describe the current local build.
+
 ## Building with the coach
 
 If Kimi is available, sign in and choose **Start from scratch → Start with chat**. On an existing résumé, ask “What would you improve first?” or use **+ → Review my résumé**. If you see **Make this line stronger**, the example underneath tells you which line Kimi will work on. **Add contact details** opens the form so you can enter an email, phone number or link on each line without sending a chat message.

@@ -1,5 +1,7 @@
 # Access and credential boundaries
 
+For the hosted rollout see [in-app authentication](AUTHENTICATION.md) and [proposed credential boundaries](AWS-ROLLOUT.md#credential-boundaries). The existing example policy below only covers non-streaming calls. Verify streaming and project permissions before enabling hosted chat. ChatGPT access is outside the launch scope.
+
 ## What is needed now
 
 Use the local app and AWS SDK credential resolution. No additional Bedrock API key is required. The Node server uses the Converse API with the India Kimi K3.1 profile. The browser calls the app API. It does not receive AWS credentials. See [AWS guidance on temporary credentials](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_service-with-iam.html).

@@ -1,5 +1,7 @@
 # Release runbook
 
+**Scope** — This describes the existing SQLite pilot tooling. For hosted applicant data use the proposed [AWS deployment plan](AWS-ROLLOUT.md), [PostgreSQL migration](POSTGRES.md) and [release checklist](RELEASE-CHECKLIST.md). These changes are pending. Do not use the SQLite procedure as a production migration.
+
 The GitHub repository is public. Deploying a running service is a separate, manual step. These files prepare a single-host pilot in ap-south-1. They do not provision a server, purchase a domain or grant AWS permissions.
 
 See [credential boundaries](ACCESS.md) for the runtime role example, the separation between deployment and model access, and local setup.
