@@ -6,9 +6,29 @@ import { openStore } from '../server/store.ts'
 import { parseProposal, localEdit } from '../server/assistant.ts'
 import { renderPDF } from '../server/pdf.ts'
 import { blank, sample, templates, demoEdit, type Project } from '../shared/resume.ts'
-import { maxThreads } from '../shared/chat.ts'
+import { chatStream, maxThreads } from '../shared/chat.ts'
+import { sendChat } from '../client/io.ts'
 import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
+
+test('a terminal chat event releases an open response without waiting for the connection to close', async (t) => {
+  const events = [{ project: { id: 'saved' } }, { error: 'Busy', status: 429 }]
+  let cancelled = 0
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(events.shift()) + '\n'))
+      },
+      cancel() { cancelled++ },
+    })
+    return new Response(stream, { headers: { 'Content-Type': chatStream } })
+  })
+  assert.equal((await sendChat('/test', {}, {})).id, 'saved')
+  await assert.rejects(sendChat('/test', {}, {}), { message: 'Busy', status: 429 })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.equal(cancelled, 2)
+})
 
 async function studio(t: TestContext, model?: Parameters<typeof buildApp>[2]) {
   const { app, store } = buildApp(':memory:', false, model)

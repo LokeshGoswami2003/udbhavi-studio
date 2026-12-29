@@ -139,6 +139,9 @@ async function readReply(path: string, body: object, controls: ChatControls): Pr
     }
     throw new Error('The connection closed before the reply arrived. Check your résumé before retrying.')
   } finally {
+    // A terminal event can arrive before EOF. Release the underlying response
+    // without letting transport cleanup delay or replace the chat result.
+    void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
