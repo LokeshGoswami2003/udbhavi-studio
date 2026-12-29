@@ -121,21 +121,8 @@ dialog:has(.gallery) .modalTitle {
   overflow: hidden;
   aspect-ratio: 1/1.12;
 }
-.Pine,
-.Teal {
-  background: #e6eee9;
-}
 .Ink {
   background: #eeedea;
-}
-.Cobalt {
-  background: #e5ebf2;
-}
-.Plum {
-  background: #eee7ed;
-}
-.Clay {
-  background: #f3e8dd;
 }
 .tint img {
   display: block;
@@ -286,12 +273,6 @@ dialog:has(.gallery) .modalTitle {
 .status .layout-link svg:last-child {
   transform: rotate(180deg);
   width: 13px;
-}
-.overflow-note {
-  display: block;
-  color: #895328;
-  margin-bottom: 8px;
-  font-size: 12px;
 }
 .meter {
   display: flex;

@@ -1,5 +1,4 @@
-import express from 'express'
-import { buildApp } from './app.ts'
+import { buildApp, clientFiles } from './app.ts'
 
 const dev = process.argv.includes('--dev')
 const port = Number(process.env.PORT || 3030)
@@ -11,7 +10,7 @@ if (dev) {
     appType: 'spa',
   })
   app.use(vite.middlewares)
-} else app.use(express.static('dist'))
+} else app.use(clientFiles())
 const cleanup = setInterval(() => {
   try {
     store.clean()

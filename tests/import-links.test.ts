@@ -10,6 +10,18 @@ import { draftResume } from '../server/orchestrator.ts'
 import { compose } from '../server/pdf.ts'
 import { blank } from '../shared/resume.ts'
 
+test('large imports prioritize hidden annotation targets while preserving order and exact URLs', () => {
+  const printed = Array.from({ length: 42 }, (_, i) => 'https://example.org/Project-' + i)
+  printed[0] += '(draft)'
+  printed[1] += '?ref=CV#Top'
+  const hidden = [printed[1].toLowerCase(), printed[2] + '/details', 'https://example.org/profile']
+  const text = [printed[0], '(' + printed[1] + ').', ...printed.slice(2).map(url => url + '/')].join(' | ')
+  const links = [...printed, ...hidden, hidden[0]]
+  assert.deepEqual(collectLinks(text, links), [...hidden, ...printed.slice(0, 37)])
+  assert.deepEqual(collectLinks('', links), printed.slice(0, 40))
+  assert.deepEqual(collectLinks(text, links.slice(0, 40)), printed.slice(0, 40))
+})
+
 async function extractPdf(data: Uint8Array) {
   const task = getDocument({ data, verbosity: 0 })
   try {

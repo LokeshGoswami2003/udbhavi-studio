@@ -1,6 +1,6 @@
 import { clarifyDestination, copyPlan, forgetsJob, resetsChat, protectOriginal } from './conversation.ts'
 import express, { type Request, type Response, type NextFunction } from 'express'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { sameContent } from './quality.ts'
 import { randomUUID } from 'node:crypto'
@@ -93,6 +93,18 @@ const intent = z.discriminatedUnion('type', [
     direct: z.boolean().optional(),
   }),
 ])
+// Only Vite's content-hashed output is immutable. Revalidate the HTML entry
+// point and public files such as template thumbnails on every release.
+export function clientFiles() {
+  const assets = resolve('dist/assets')
+  return express.static('dist', {
+    setHeaders(res, path) {
+      if (dirname(path) === assets && /-[\w-]{8}\.(?:m?js|css|woff2)$/.test(path))
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+    },
+  })
+}
+
 export function buildApp(dir: string, dev = false, model?: Generate) {
   const origin = process.env.PUBLIC_ORIGIN
   if (
@@ -194,9 +206,9 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     if (!owner && req.path === '/session' && req.method === 'GET') {
       return guests(req, res, (error) => {
         if (error) return next(error)
-        const guest = store.guest()
-        res.locals.signIn(store.session(guest, token))
-        res.locals.owner = guest
+        const guest = store.startGuestSession(token)
+        res.locals.signIn(guest.token)
+        res.locals.owner = guest.owner
         next()
       })
     }
@@ -206,31 +218,30 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     next()
   })
   api.use(express.json({ limit: '384kb' }))
+  const projectSummaries = store.db.prepare(`SELECT id,title,updated,json_extract(body,'$.version') AS version,
+    CASE WHEN json_extract(body,'$.resume.structure') IS NULL THEN json_extract(body,'$.resume.template') END AS template,
+    json_extract(body,'$.jobCopy') AS jobCopy,
+    json_extract(body,'$.resume.role') AS role, json_array_length(body,'$.threads') AS chats,
+    (SELECT json_extract(t.value,'$.id') FROM json_each(body,'$.threads') t
+      WHERE EXISTS (SELECT 1 FROM json_each(t.value,'$.messages') m
+        WHERE json_extract(m.value,'$.base')=json_extract(body,'$.version')
+        AND json_extract(m.value,'$.change') IS NOT NULL AND json_extract(m.value,'$.status') IS NULL)
+      LIMIT 1) AS reviewThread,
+    EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé') AS sample
+    FROM projects WHERE owner=? ORDER BY updated DESC, rowid DESC`)
   function sessionFor(owner: string) {
     return {
       account: store.account(owner),
       guestProjects: store.guestWork(owner).length,
       bedrock,
       visualReview: bedrock && process.env.KIMI_VISUAL_REVIEW !== 'false',
-      projects: store.db
-        .prepare(`SELECT id,title,updated,json_extract(body,'$.version') AS version,
-          CASE WHEN json_extract(body,'$.resume.structure') IS NULL THEN json_extract(body,'$.resume.template') END AS template,
-          json_extract(body,'$.jobCopy') AS jobCopy,
-          json_extract(body,'$.resume.role') AS role, json_array_length(body,'$.threads') AS chats,
-          (SELECT json_extract(t.value,'$.id') FROM json_each(body,'$.threads') t
-            WHERE EXISTS (SELECT 1 FROM json_each(t.value,'$.messages') m
-              WHERE json_extract(m.value,'$.base')=json_extract(body,'$.version')
-              AND json_extract(m.value,'$.change') IS NOT NULL AND json_extract(m.value,'$.status') IS NULL)
-            LIMIT 1) AS reviewThread,
-          EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé') AS sample
-          FROM projects WHERE owner=? ORDER BY updated DESC, rowid DESC`)
-        .all(owner).map(({jobCopy, ...row}) => jobCopy ? { ...row, jobCopy: true } : row),
+      projects: projectSummaries.all(owner).map(({ jobCopy, ...row }) => jobCopy ? { ...row, jobCopy: true } : row),
     }
   }
   api.get('/session', (_, res) => res.json(sessionFor(res.locals.owner)))
   const clearSession = (res: Response) =>
     res.clearCookie(cookie, { path: '/', secure, httpOnly: true, sameSite: 'lax' })
-  api.get('/account/export', limiter(3), (req, res) => {
+  api.get('/account/export', limiter(3), (_, res) => {
     const { owner } = res.locals
     const account = store.account(owner)
     if (!account) throw new Problem(403, 'Sign in to export account data.')
@@ -238,10 +249,9 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     async function* archive() {
       yield '{"account":' + JSON.stringify(account) + ',"projects":['
       let comma = ''
+      const readProject = store.db.prepare('SELECT body FROM projects WHERE owner=? AND id=?')
       for (const { id } of store.db.prepare('SELECT id FROM projects WHERE owner=?').all(owner)) {
-        const project = store.db
-          .prepare('SELECT body FROM projects WHERE owner=? AND id=?')
-          .get(owner, id)
+        const project = readProject.get(owner, id)
         if (!project) continue
         yield comma + String(project.body)
         comma = ','
@@ -249,14 +259,14 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       yield '],"versions":['
       comma = ''
       // Never leave a SQLite cursor open across a slow network write.
+      const readVersion = store.db.prepare(
+        'SELECT project,version,reason,created,data FROM versions JOIN projects ON project=projects.id WHERE owner=? AND project=? AND version=?',
+      )
       for (const { id, latest } of store.db
         .prepare("SELECT id,json_extract(body,'$.version') AS latest FROM projects WHERE owner=?")
         .all(owner)) {
-        const read = store.db.prepare(
-          'SELECT project,version,reason,created,data FROM versions JOIN projects ON project=projects.id WHERE owner=? AND project=? AND version=?',
-        )
         for (let n = 1; n <= Number(latest); n++) {
-          const version = read.get(owner, id, n)
+          const version = readVersion.get(owner, id, n)
           if (!version) break
           yield comma + JSON.stringify({ ...version, data: JSON.parse(String(version.data)) })
           comma = ','

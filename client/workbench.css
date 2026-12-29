@@ -644,9 +644,6 @@ nav .icon,
 .entry-buttons button {
   padding-inline: 6px;
 }
-.intro .try {
-  margin-right: 14px;
-}
 .import-intro {
   display: flex;
   align-items: center;
@@ -1383,12 +1380,6 @@ dialog.wide:has(.review) {
 .composer:has(textarea:focus-visible) {
   border-color: #116047;
   box-shadow: 0 0 0 1px #116047;
-}
-.privacy-note {
-  line-height: 1.5;
-  max-width: 46ch;
-  display: block;
-  margin: 12px 0;
 }
 @media (max-width: 960px) {
   header .project {

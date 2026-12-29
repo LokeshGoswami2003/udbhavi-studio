@@ -1,11 +1,40 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { buildApp } from '../server/app.ts'
+import { buildApp, clientFiles } from '../server/app.ts'
 import { once } from 'node:events'
-import express from 'express'
 import { zipSync, strToU8 } from 'fflate'
 import type { AddressInfo } from 'node:net'
-import type { Server } from 'node:http'
+
+// Each case gets the production limiters and its own guest allowance, even
+// when a fast runner finishes the entire suite within one rate-limit window.
+const test = base.extend({
+  baseURL: async ({}, use) => {
+    process.env.ENABLE_BEDROCK = 'false'
+    delete process.env.PUBLIC_ORIGIN
+    const { app, store } = buildApp(':memory:')
+    app.use(clientFiles())
+    const server = app.listen(0, '127.0.0.1')
+    try {
+      await once(server, 'listening')
+      await use('http://127.0.0.1:' + (server.address() as AddressInfo).port)
+    } finally {
+      await server[Symbol.asyncDispose]()
+      store.db.close()
+    }
+  },
+  page: async ({ page }, use, info) => {
+    const errors: string[] = []
+    page.on('response', (response) => {
+      if (response.status() < 400) return
+      const path = new URL(response.url()).pathname
+      if (!path.startsWith('/api/')) return
+      const route = path.replace(/\/projects\/[^/]+/, '/projects/:id')
+      errors.push(`${response.request().method()} ${route} ${response.status()}`)
+    })
+    await use(page)
+    if (info.status !== info.expectedStatus && errors.length) console.log(errors.join('\n'))
+  },
+})
 
 async function openAdvancedEditor(page: Page) {
   await page.getByTitle('Résumé actions', { exact: true }).click()
@@ -18,29 +47,28 @@ async function openAdvancedEditor(page: Page) {
   await expect(page.getByLabel('Résumé data (JSON)')).toBeVisible()
 }
 
-let url: string
-let server: Server
-let close: () => void
-test.beforeAll(async () => {
-  process.env.ENABLE_BEDROCK = 'false'
-  delete process.env.PUBLIC_ORIGIN
-  const { app, store } = buildApp(':memory:')
-  app.use(express.static('dist'))
-  server = app.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
-  close = () => store.db.close()
-})
-test.afterAll(() => {
-  server.close()
-  close()
+test('only fingerprinted build assets get immutable caching', async ({ request }) => {
+  const html = await request.get('/')
+  expect(html.ok()).toBeTruthy()
+  expect(html.headers()['cache-control']).not.toContain('immutable')
+  const assets = [...(await html.text()).matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)]
+  expect(assets.length).toBeGreaterThan(0)
+  for (const [, path] of assets) {
+    const asset = await request.get(path)
+    expect(asset.ok()).toBeTruthy()
+    expect(asset.headers()['cache-control']).toContain('immutable')
+  }
+  const icon = await request.get('/mark.svg')
+  expect(icon.headers()['cache-control']).not.toContain('immutable')
+  const session = await request.get('/api/session')
+  expect(session.headers()['cache-control']).toBe('no-store')
 })
 
 test('the résumé menu keeps backups and the advanced editor off the main tabs', async ({ page }, info) => {
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const menu = page.getByTitle('Résumé menu', { exact: true })
   const dialog = page.getByRole('dialog')
-  await page.goto(url)
+  await page.goto('/')
   await expect(page.locator('.file-hint')).toContainText('PDF, Word, text or a Studio backup')
   await expect(page.locator('body')).not.toContainText(/JSON|Bedrock|K3\.1/)
   await button('Explore sample').click()
@@ -97,11 +125,7 @@ test('the résumé menu keeps backups and the advanced editor off the main tabs'
   expect(JSON.parse(await data.inputValue())).toEqual(saved)
 })
 test('review, PDF export, restore, new chat and project import', async ({ page }, info) => {
-  page.on('pageerror', (e) => console.log('Page error', e.message))
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') console.log(msg.text())
-  })
-  await page.goto(url)
+  await page.goto('/')
   await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 })
@@ -159,7 +183,7 @@ test('review, PDF export, restore, new chat and project import', async ({ page }
 })
 test('phone preview, template switch, manual save and reload', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(url)
+  await page.goto('/')
   await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(button('Apply change')).toBeVisible()
@@ -188,7 +212,7 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
 })
 
 test('signup keeps the guest project and DOCX can be reviewed before saving', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Account').click()
@@ -232,7 +256,7 @@ test('signup keeps the guest project and DOCX can be reviewed before saving', as
 test('onboarding, role-specific recommendations, guided missing answers and layout review', async ({
   page,
 }, info) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await expect(button('Explore sample')).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
@@ -285,7 +309,7 @@ test('onboarding, role-specific recommendations, guided missing answers and layo
   await expect(page.locator('summary').first()).toHaveText('Brand identity')
 })
 test('import groups undated project links, internship and certificates', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   const input =
     'Taylor Example\nDeveloper\ntaylor@example.com\nProject Experience\nStudent portal | GitHub\n- Built an accessible search interface.\nTown map | Demo\n- Designed a neighborhood map.\nInternship\nDeveloper Jan 2024 - May 2024\nExample organization\nCertificates\nDesign course'
   await page
@@ -324,7 +348,7 @@ test('desktop fit, selection, resizable split, multi-step preview, exact export 
     if (req.url().endsWith('/api/preview')) previews.push(req.postDataJSON().summary)
   })
   await page.setViewportSize({ width: 1366, height: 768 })
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   const pdf = page.locator('.paper-area')
@@ -408,7 +432,7 @@ test('manage chats on mobile, return to the last conversation and keep the saved
   page,
 }, info) => {
   await page.setViewportSize({ width: 360, height: 740 })
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const dialog = page.getByRole('dialog')
   const input = page.getByLabel('Message', { exact: true })
@@ -460,7 +484,7 @@ test('reverting changes clears dirty state and a mobile error leaves navigation 
   page,
 }, info) => {
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
-  await page.goto(url)
+  await page.goto('/')
   await button('Explore sample').click()
   await openAdvancedEditor(page)
   const source = page.getByRole('textbox', { name: 'Résumé data (JSON)' })
@@ -495,7 +519,7 @@ test('reverting changes clears dirty state and a mobile error leaves navigation 
 })
 
 test('source validates before save and long résumés navigate within the viewer', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
@@ -585,7 +609,7 @@ test('the selected design and draft survive signup, provider retry, review and r
       },
     })
   })
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await page.getByRole('button', { name: /Browse templates/ }).click()
   await page.getByRole('button', { name: /^Blueprint ·/ }).click()
@@ -655,7 +679,7 @@ test('the selected design and draft survive signup, provider retry, review and r
 test('direct chat updates the PDF, survives reload, undoes and saves formatting', async ({
   page,
 }, info) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
@@ -710,7 +734,7 @@ test('direct chat updates the PDF, survives reload, undoes and saves formatting'
 test('a thin résumé can add evidence and edit a long line without changing other bullets', async ({
   page,
 }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const line =
     'Reviewed service logs and deployment histories with operators at two city yards and traced unavailable departures to stale schedules in the dispatch interface, then documented a recovery procedure for support.'
@@ -752,7 +776,7 @@ test('a thin résumé can add evidence and edit a long line without changing oth
 })
 
 test('custom sections survive direct edits, formatting and reload', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Discard').click()
@@ -777,7 +801,7 @@ test('custom sections survive direct edits, formatting and reload', async ({ pag
 })
 
 test('chat builds a project, reviews the answer and remembers a skipped question', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const question = page.getByRole('region', { name: 'Current coaching question' })
   const answer = async (text: string) => {
@@ -814,7 +838,7 @@ test('chat builds a project, reviews the answer and remembers a skipped question
 
 test('mobile coaching handles uncertainty, a correction and a typed save', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 720 })
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const input = page.getByLabel('Message', { exact: true })
   const say = async (text: string) => {
@@ -862,7 +886,7 @@ test('mobile coaching handles uncertainty, a correction and a typed save', async
 test('editing and formatting use saved text, resync the advanced editor and protect invalid JSON across resize', async ({
   page,
 }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await expect(button('Export')).toHaveAttribute('data-preview', 'proposal')
@@ -897,7 +921,7 @@ test('editing and formatting use saved text, resync the advanced editor and prot
 test('sign out returns to welcome, signing in keeps guest work, deletion requires the password', async ({
   page,
 }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   const email = 'example-life@example.org',
     password = 'fictional password 345'
@@ -938,15 +962,35 @@ test('sign out returns to welcome, signing in keeps guest work, deletion require
   await button('Permanently delete account').click()
   await expect(button('Explore sample')).toBeVisible()
 })
+test('editing and saving still work when browser storage is unavailable', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() { throw new DOMException('Storage blocked', 'SecurityError') },
+    })
+    Storage.prototype.setItem = () => { throw new DOMException('Storage full', 'QuotaExceededError') }
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Explore sample' }).click()
+  const edit = page.getByRole('tab', { name: 'Edit', exact: true })
+  await edit.click()
+  const name = page.getByLabel('Name', { exact: true })
+  await name.fill('Taylor Example')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeHidden()
+  await page.reload()
+  await edit.click()
+  await expect(name).toHaveValue('Taylor Example')
+})
+
 test('a stale save offers both a local copy and the latest saved version', async ({ page }) => {
-  await page.goto(url)
+  await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
   await button('Edit').click()
   const field = page.getByLabel('Name', { exact: true })
   await field.fill('Local draft')
-  const session = await (await page.request.get(url + '/api/session')).json()
-  const path = url + '/api/projects/' + session.projects[0].id
+  const session = await (await page.request.get('/api/session')).json()
+  const path = '/api/projects/' + session.projects[0].id
   const saved = await (await page.request.get(path)).json()
   expect(
     (

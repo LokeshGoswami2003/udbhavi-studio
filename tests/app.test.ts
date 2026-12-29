@@ -307,6 +307,26 @@ test('production origins are validated and logout expires the secure host cookie
   assert.ok(result.headers.get('x-request-id'))
 })
 
+test('failed guest creation rolls back every write and a retry can start a session', (t) => {
+  const store = openStore(':memory:')
+  const { db } = store
+  t.after(() => db.close())
+  for (const [table, action] of [['versions', 'ABORT'], ['sessions', 'ROLLBACK']]) {
+    db.exec(`CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON ${table}
+      BEGIN SELECT RAISE(${action}, 'simulated write failure'); END`)
+    assert.throws(() => store.startGuestSession(''), /simulated write failure/)
+    assert.equal(db.isTransaction, false)
+    for (const name of ['users', 'sessions', 'projects', 'versions']) {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ' + name).get()?.n, 0, name)
+    }
+    db.exec('DROP TRIGGER fail_insert')
+  }
+  const { owner, token } = store.startGuestSession('')
+  assert.equal(store.identify(token), owner)
+  assert.equal(store.guestWork(owner).length, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM versions').get()?.n, 1)
+})
+
 test('guest creation is limited independently of returning sessions', async (t) => {
   const { app, store } = buildApp(':memory:')
   const server = app.listen(0, '127.0.0.1')
@@ -337,6 +357,21 @@ test('a cancelled or oversized preview does not block the next document', async 
   const next = await compose(sample)
   assert.equal(next.layout.pages, 1)
   assert.equal(next.pdf.subarray(0, 5).toString(), '%PDF-')
+})
+
+test('a worker dispatch failure releases the queue for the following PDF', async () => {
+  const { compose } = await import('../server/renderQueue.ts')
+  // Functions cannot be cloned across worker threads. Queue the failure
+  // behind a real render to exercise dispatch outside the Promise constructor.
+  const invalid = { ...sample, uncloneable: () => {} }
+  const first = compose(sample)
+  const rejected = assert.rejects(compose(invalid), { status: 503 })
+  const next = compose({ ...sample, name: 'Taylor Example' })
+  const [before, , after] = await Promise.all([first, rejected, next])
+  assert.ok(Buffer.isBuffer(after.pdf))
+  assert.equal(after.pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.equal(before.pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.notDeepEqual(after.pdf, before.pdf)
 })
 
 test('natural chat copy request with inline role returns valid JSON project when streaming without deltas', async (t) => {

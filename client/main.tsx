@@ -1,3 +1,4 @@
+import { preferences, tabStorage } from './storage.ts'
 import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { keepCorrections } from '../shared/importReview.ts'
 import { ImportReview } from './ImportReview.tsx'
@@ -215,22 +216,26 @@ function App() {
   const [chosen, pick] = useState<Template>()
   const [report, setReport] = useState<Layout>()
   const ai = !!(session?.bedrock && session.account)
-  const [visualReview, setVisualReview] = useState(() => localStorage.getItem('studio:images') !== 'off')
+  const [visualReview, setVisualReview] = useState(() => {
+    // An unreadable preference may contain an opt-out. A missing key is the normal default.
+    const saved = preferences.getItem('studio:images')
+    return saved !== undefined && saved !== 'off'
+  })
   const [reviewFirst, setReviewFirst] = useState(
-    () => localStorage.getItem('studio:reviewFirst') === 'on',
+    () => preferences.getItem('studio:reviewFirst') === 'on',
   )
-  const [sharedLimit, setSharedLimit] = useState(() => sessionStorage.getItem('studio:limit') === 'shared')
-  const [resetAt, setResetAt] = useState(() => Number(sessionStorage.getItem('studio:resetAt')) || 0)
+  const [sharedLimit, setSharedLimit] = useState(() => tabStorage.getItem('studio:limit') === 'shared')
+  const [resetAt, setResetAt] = useState(() => Number(tabStorage.getItem('studio:resetAt')) || 0)
   const limited = resetAt > Date.now()
   const resetLabel = limited ? new Date(resetAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : ''
   useEffect(() => {
     if (resetAt) {
-      sessionStorage.setItem('studio:resetAt', String(resetAt))
+      tabStorage.setItem('studio:resetAt', String(resetAt))
       const timeout = setTimeout(() => setResetAt(0), Math.max(0, resetAt - Date.now()))
       return () => clearTimeout(timeout)
     }
-    sessionStorage.removeItem('studio:resetAt')
-    sessionStorage.removeItem('studio:limit')
+    tabStorage.removeItem('studio:resetAt')
+    tabStorage.removeItem('studio:limit')
     setSharedLimit(false)
   }, [resetAt])
   const allowImages = visualReview && session?.visualReview !== false
@@ -361,7 +366,7 @@ function App() {
   const proposal = active && pending ? active.messages.indexOf(pending) : -1
   useEffect(() => {
     // Keep navigation and recovery scoped to this tab.
-    if (project?.id && threadId) sessionStorage.setItem('studio:chat:' + project.id, threadId)
+    if (project?.id && threadId) tabStorage.setItem('studio:chat:' + project.id, threadId)
   }, [project?.id, threadId])
   const path = '/projects/' + project?.id
   function close() {
@@ -386,8 +391,8 @@ function App() {
     if (m === 'create' || m === 'browse') {
       setGalleryReturn('create')
       setBrowsing(undefined)
+      pick(undefined)
     }
-    if (m === 'create' || m === 'browse') pick(undefined)
     setError('')
     setTitle(m === 'rename' ? (project?.title ?? '') : '')
     setModal(m)
@@ -397,9 +402,9 @@ function App() {
     setScreen(destination)
     route(destination, p.id, push)
     if (destination === 'editor') {
-      localStorage.setItem('studio:started', '1')
-      sessionStorage.setItem('studio:active', p.id)
-      localStorage.setItem('studio:last', p.id)
+      preferences.setItem('studio:started', '1')
+      tabStorage.setItem('studio:active', p.id)
+      preferences.setItem('studio:last', p.id)
       setCurrentId(p.id)
     }
     displayPreview(false)
@@ -408,7 +413,7 @@ function App() {
     setProject(p)
     showOriginal(false)
     setInvalid(false)
-    const last = sessionStorage.getItem('studio:chat:' + p.id)
+    const last = tabStorage.getItem('studio:chat:' + p.id)
     setThread(p.threads.find((t) => t.id === last)?.id ?? p.threads[0].id)
     setDraft(undefined)
     setView(session?.bedrock && !session.account && !authThen && !p.threads.some(t => t.messages.length) ? 'edit' : 'chat')
@@ -448,7 +453,7 @@ function App() {
       if (e instanceof Error && 'resetAt' in e && typeof e.resetAt === 'number') {
         const shared = /shared/i.test(message)
         setSharedLimit(shared)
-        sessionStorage.setItem('studio:limit', shared ? 'shared' : 'personal')
+        tabStorage.setItem('studio:limit', shared ? 'shared' : 'personal')
         setResetAt(e.resetAt)
         setError((shared ? 'Studio’s shared AI capacity is used up for today. Chat resets ' : 'Daily AI limit reached. Chat resets ') + new Date(e.resetAt).toLocaleString() + '. You can still edit and download.')
         return false
@@ -474,9 +479,10 @@ function App() {
   async function load(destination?: Screen, authenticated?: Session) {
     const s = authenticated ?? await api<Session>('/session')
     const linked = s.projects.find((p) => location.hash === '#resume/' + p.id)
+    const knownProject = (id?: string | null) => s.projects.find((p) => p.id === id)?.id
     const id = linked?.id ??
-      s.projects.find(p => p.id === sessionStorage.getItem('studio:active'))?.id ??
-      s.projects.find((p) => p.id === localStorage.getItem('studio:last'))?.id ?? s.projects[0]?.id
+      knownProject(tabStorage.getItem('studio:active')) ??
+      knownProject(preferences.getItem('studio:last')) ?? s.projects[0]?.id
     if (!id) throw new Error('We couldn’t load your résumés. Please try again.')
     setTransferNeeded(false)
     const first =
@@ -486,7 +492,7 @@ function App() {
       !!s.projects[0].sample &&
       s.projects[0].version === 1
     const start = first && !linked && location.hash !== '#home' &&
-      (location.hash === '#welcome' || !localStorage.getItem('studio:started'))
+      (location.hash === '#welcome' || !preferences.getItem('studio:started'))
     const next = destination ?? (start ? 'welcome' : linked ? 'editor' : 'home')
     if (next !== 'editor') return showIndex(s, next, id)
     try {
@@ -891,10 +897,10 @@ function App() {
     setDraftAnswer('')
     clearThumbnails()
     chatDrafts.current.clear()
-    for (const p of session!.projects) sessionStorage.removeItem('studio:chat:' + p.id)
-    localStorage.removeItem('studio:started')
-    localStorage.removeItem('studio:last')
-    sessionStorage.removeItem('studio:active')
+    for (const p of session!.projects) tabStorage.removeItem('studio:chat:' + p.id)
+    preferences.removeItem('studio:started')
+    preferences.removeItem('studio:last')
+    tabStorage.removeItem('studio:active')
     setHistory([])
     setProject(undefined)
     setSession(undefined)
@@ -976,7 +982,7 @@ function App() {
         disabled={busy}
         onChange={(e) => {
           const enabled = e.target.checked
-          localStorage.setItem('studio:images', enabled ? 'on' : 'off')
+          preferences.setItem('studio:images', enabled ? 'on' : 'off')
           setVisualReview(enabled)
         }}
       />
@@ -1899,7 +1905,7 @@ function App() {
                   run(async () => {
                     await api(path, {}, 'DELETE')
                     forgetChatDrafts(project.threads.map((t) => t.id))
-                    sessionStorage.removeItem('studio:chat:' + project.id)
+                    tabStorage.removeItem('studio:chat:' + project.id)
                     const remaining = session.projects.filter(item => item.id !== project.id)
                     if (!remaining.length) {
                       close()
@@ -2232,7 +2238,7 @@ function App() {
                     checked={reviewFirst}
                     onChange={(e) => {
                       const enabled = e.target.checked
-                      localStorage.setItem('studio:reviewFirst', enabled ? 'on' : 'off')
+                      preferences.setItem('studio:reviewFirst', enabled ? 'on' : 'off')
                       setReviewFirst(enabled)
                     }}
                   />

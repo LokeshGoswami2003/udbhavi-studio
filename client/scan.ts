@@ -1,6 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist'
 import type { Worker } from 'tesseract.js'
-import { textLines } from './importText.ts'
 
 // Cap raster dimensions even if the PDF declares an unusually large sheet.
 export async function raster(page: PDFPageProxy, longest: number) {
@@ -44,7 +43,7 @@ export function scanReader(signal: AbortSignal) {
         signal.throwIfAborted()
         const { data } = await engine.recognize(canvas)
         signal.throwIfAborted()
-        return textLines(data.text)
+        return data.text
       } finally {
         canvas.width = canvas.height = 0
       }

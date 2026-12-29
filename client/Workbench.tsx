@@ -1,3 +1,4 @@
+import { preferences } from './storage.ts'
 import { shortcutKey } from './validation.ts'
 import { useState, useRef, useEffect } from 'react'
 import { GripVertical, FileJson2, WrapText } from 'lucide-react'
@@ -18,13 +19,13 @@ import {
 } from '../shared/resume.ts'
 
 export function Splitter() {
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('studio:split')) || 0)
+  const [width, setWidth] = useState(() => Number(preferences.getItem('studio:split')) || 0)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const parent = ref.current!.parentElement!
     if (width) parent.style.setProperty('--editor-width', width + 'px')
     else parent.style.removeProperty('--editor-width')
-    localStorage.setItem('studio:split', String(width))
+    preferences.setItem('studio:split', String(width))
   }, [width])
   const move = (x: number) => setWidth(Math.min(window.innerWidth - 390, Math.max(350, x)))
   return (

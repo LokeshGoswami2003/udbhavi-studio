@@ -21,14 +21,23 @@ export function textTargets(r: Resume) {
     })
   }
   const headings: Target[] = sectionOrder(r).map(path => ({ path, text: sectionName(r, path), heading: true }))
+  // PDF.js can produce hundreds of spans. Index exact lines once per proof,
+  // retaining duplicate keys as ambiguous so they never fall back to a fragment.
+  const exact = new Map<string, Target | undefined>()
   const indexed = [...rows, ...headings].map(row => ({ row, key: normalize(row.text) }))
+  for (const { row, key } of indexed) exact.set(key, exact.has(key) ? undefined : row)
   return (value: string) => {
     const key = normalize(value.trim())
     if (!key) return
-    const exact = indexed.filter(item => item.key === key)
-    const matches = exact.length ? exact : key.length < 5 ? [] :
-      indexed.filter(item => !item.row.heading && item.key.includes(key))
-    if (matches.length === 1) return matches[0].row
+    if (exact.has(key)) return exact.get(key)
+    if (key.length < 5) return
+    let match: Target | undefined
+    for (const item of indexed) {
+      if (item.row.heading || !item.key.includes(key)) continue
+      if (match) return
+      match = item.row
+    }
+    return match
   }
 }
 

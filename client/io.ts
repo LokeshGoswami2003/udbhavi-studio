@@ -1,10 +1,9 @@
-import { decodeDesign, type PdfDesign } from '../shared/pdfDesign.ts'
-import { bareGithubUrls, hasExactUrl, linkKey, safeLink } from '../shared/contact.ts'
+import type { PdfDesign } from '../shared/pdfDesign.ts'
+import { bareGithubUrls, indexPrintedUrls, linkKey, safeLink } from '../shared/contact.ts'
 import { maxDocumentPages, schema, type Layout, type Resume, type Project } from '../shared/resume.ts'
 import { chatStream, type ChatControls, type ChatEvent } from '../shared/chat.ts'
 import { scanReader } from './scan.ts'
-import { mapRows, textLines, type ImportLine } from './importText.ts'
-export { mapText } from './importText.ts'
+import type { ImportLine } from './importText.ts'
 
 // Keep all valid PDF/DOCX link annotations even when visible text omits the
 // scheme (e.g. bare github.com/user/repo), plus normalized bare github.com paths.
@@ -25,10 +24,15 @@ export function collectLinks(source: string, detected: Iterable<string>) {
   for (const url of bareGithubUrls(source)) add(url, true)
   if (ordered.length <= 40) return ordered
   // Prioritize links that are not already verbatim with scheme in source text.
-  return [
-    ...ordered.filter((url) => !hasExactUrl(source, url)),
-    ...ordered.filter((url) => hasExactUrl(source, url)),
-  ].slice(0, 40)
+  const isPrinted = indexPrintedUrls(source)
+  const hidden: string[] = []
+  const printed: string[] = []
+  for (const url of ordered) {
+    if (isPrinted(url)) printed.push(url)
+    else hidden.push(url)
+    if (hidden.length === 40) return hidden
+  }
+  return hidden.concat(printed.slice(0, 40 - hidden.length))
 }
 // Keep the PDF renderer off the initial onboarding path.
 export async function loadPdf(data: ArrayBuffer) {
@@ -156,6 +160,8 @@ export async function extract(file: File, onPage?: (page: number, total: number,
     if (!parsed.success) throw new Error('We couldn’t open this backup. Choose a résumé backup downloaded from Udbhavi Studio.')
     return { resume: parsed.data, hasDesign: true, source: '', links: [] as string[], scans, unreadable }
   }
+  const { mapRows, textLines } = await import('./importText.ts')
+  signal.throwIfAborted()
   let design: PdfDesign | undefined
   const lines: ImportLine[] = []
   const links = new Set<string>()
@@ -184,18 +190,22 @@ export async function extract(file: File, onPage?: (page: number, total: number,
         .getMetadata()
         .then((m) => m.info)
         .catch(() => undefined)
+      const [{ pdfDocumentLines }, { decodeDesign }] = await Promise.all([
+        import('./importLines.ts'),
+        import('../shared/pdfDesign.ts'),
+      ])
       design = decodeDesign(info)
-      const { pdfDocumentLines } = await import('./importLines.ts')
       collect(await pdfDocumentLines(pdf, design, onPage, async page => {
         signal.throwIfAborted()
         onPage?.(page.pageNumber, pdf.numPages, true)
         const timeout = AbortSignal.timeout(60000)
         const stop = AbortSignal.any([signal, timeout])
         try {
-          const lines = await Promise.race([
+          const text = await Promise.race([
             reader.read(page),
             new Promise<never>((_, reject) => stop.addEventListener('abort', () => reject(stop.reason), { once: true })),
           ])
+          const lines = textLines(text)
           if (lines.some(row => /[a-z]{2}/i.test(row.text))) {
             scans.push(page.pageNumber)
             return lines

@@ -306,8 +306,7 @@ header .export { gap: 6px; }
   .gallery .catalog { min-height:0; }
 }
 @media (max-height:520px) and (max-width:760px) {
-  .composer-area:has(.mobile-decision) .attached-job,
-  .composer-area:has(.mobile-decision) .composer-hint { display:none; }
+  .composer-area:has(.mobile-decision) .attached-job { display:none; }
   .composer-area:has(.mobile-decision) textarea { max-height:56px; }
 }
 .chat-continuation button, .clear-gallery { color: var(--green); font-size: 12px; padding: 4px; text-decoration: underline; }

@@ -740,25 +740,6 @@ small {
   max-height: 30dvh;
   overflow: auto;
 }
-.template-choice span {
-  font:
-    600 27px Source,
-    Georgia,
-    serif;
-  color: var(--green);
-  background: var(--tint);
-  padding: 10px;
-  border-radius: 6px;
-}
-.t1 span {
-  font-family: Inter, sans-serif;
-  color: #234c84;
-  background: #eff5fd;
-}
-.t2 span {
-  color: #262728;
-  background: var(--soft);
-}
 .wide {
   width: min(930px, 95vw);
 }

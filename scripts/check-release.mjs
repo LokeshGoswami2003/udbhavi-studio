@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync, lstatSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 
 const archive = process.argv[2]
@@ -68,8 +68,25 @@ if (archive) {
       findings.add('Unexpected file in release archive')
   }
   const packaged = new Set(entries)
+  const assets = new Set()
+  if (packaged.has('dist/index.html')) {
+    // Check the actual entry point even when inspecting an archive on a
+    // machine without a local build. Read only to stdout, never extract to disk.
+    const html = execFileSync('tar', ['-xOzf', archive, 'dist/index.html'], { encoding: 'utf8' })
+    for (const [, url] of html.matchAll(/\b(?:src|href)=["'](\/assets\/[^"']+)["']/g))
+      assets.add('dist' + url)
+    if (!assets.size) findings.add('Missing browser assets in the release entry point')
+    // During packaging also cover lazy imports, fonts and the PDF worker,
+    // which are not all linked from index.html.
+    if (existsSync('dist/assets') && existsSync('dist/index.html') && readFileSync('dist/index.html', 'utf8') === html) {
+      for (const name of readdirSync('dist/assets')) assets.add('dist/assets/' + name)
+    }
+  }
   for (const name of [
     ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.ts$/.test(name) && existsSync(name)),
+    ...sourceFiles.filter((name) => name.startsWith('public/') && existsSync(name))
+      .map((name) => name.replace(/^public\//, 'dist/')),
+    ...assets,
     'dist/index.html',
     'dist/source-sans-LICENSE.txt',
     'server/fonts/BIZUDPGothic-Regular.ttf',

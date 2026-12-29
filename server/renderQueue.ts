@@ -49,6 +49,9 @@ let current: Job | undefined
 let timer: NodeJS.Timeout | undefined
 let timedOut = false
 const waiting: Job[] = []
+function interrupted() {
+  return new Problem(503, 'PDF generation was interrupted. Please try again.')
+}
 function finish(error?: Error, result?: Result) {
   clearTimeout(timer)
   if (current) current.signal?.removeEventListener('abort', current.cancel)
@@ -65,26 +68,28 @@ function drain() {
   current.timing?.dispatch()
   timedOut = false
   if (!worker) {
-    const renderer = new Worker(new URL('./renderWorker.ts', import.meta.url))
+    let renderer: Worker
+    try {
+      renderer = new Worker(new URL('./renderWorker.ts', import.meta.url))
+    } catch {
+      finish(interrupted())
+      return
+    }
     worker = renderer
     const lost = () => {
       if (renderer !== worker) return
       worker = undefined
       void renderer.terminate()
-      finish(
-        new Problem(
-          503,
-          timedOut
-            ? 'The PDF preview took too long. Please try again.'
-            : 'PDF generation was interrupted. Please try again.',
-        ),
-      )
+      finish(timedOut ? new Problem(503, 'The PDF preview took too long. Please try again.') : interrupted())
     }
     renderer.on('error', lost)
     renderer.on('exit', lost)
-    renderer.on('message', (data: Result & { error?: string }) => {
-      if (renderer !== worker) return
-      if (data.error) finish(new Problem(422, data.error))
+    renderer.on('messageerror', lost)
+    renderer.on('message', (data: Result | { error: string }) => {
+      // A reply already in transit can arrive after terminate(). Wait for
+      // exit before dispatching another job to a replacement worker.
+      if (renderer !== worker || timedOut) return
+      if ('error' in data) finish(new Problem(422, data.error))
       else if (current?.signal?.aborted) finish(new Problem(499, 'Preview cancelled.'))
       else
         finish(undefined, {
@@ -99,11 +104,16 @@ function drain() {
     timedOut = true
     void active.terminate()
   }, 25000)
-  active.postMessage({ resume: current.resume, visualReview: current.visualReview })
+  try {
+    active.postMessage({ resume: current.resume, visualReview: current.visualReview })
+  } catch {
+    // Synchronous dispatch failures produce no worker event to free the queue.
+    finish(interrupted())
+  }
 }
 export function compose(resume: Resume, signal?: AbortSignal, visualReview = false): Promise<Result> {
-  const timing=timeRender(signal)
-  const work=new Promise<Result>((resolve, reject) => {
+  const timing = timeRender(signal)
+  const work = new Promise<Result>((resolve, reject) => {
     if (signal?.aborted) return reject(new Problem(499, 'Preview cancelled.'))
     if (waiting.length >= 12)
       return reject(new Problem(503, 'PDF generation is busy. Try again shortly.'))

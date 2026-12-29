@@ -1,3 +1,4 @@
+import { preferences } from './storage.ts'
 import { ChangeList } from './Workbench.tsx'
 import { pdfCheckTitle } from './PdfCheck.tsx'
 import { recoverAttempt, rememberAttempt, type Attempt } from './recovery.ts'
@@ -846,7 +847,7 @@ export function Chat({
     if (draft) drafts.set(thread.id, draft)
     else drafts.delete(thread.id)
   }, [drafts, thread.id, draft])
-  const [direct, setDirect] = useState(() => localStorage.getItem('studio:edits') !== 'review')
+  const [direct, setDirect] = useState(() => preferences.getItem('studio:edits') !== 'review')
   const reviewIndex = ai || signIn ? -1 : pendingCoachIndex(thread.messages, version)
   const guidedReview = thread.messages[reviewIndex]
   const pendingIndex = thread.messages.findLastIndex((m) => m.change && !m.status && m.base === version)
@@ -1594,7 +1595,7 @@ export function Chat({
                         : 'Switch to Auto-save to save edits as you go.'
                     }
                     onClick={() => {
-                      localStorage.setItem('studio:edits', direct ? 'review' : 'direct')
+                      preferences.setItem('studio:edits', direct ? 'review' : 'direct')
                       setDirect(!direct)
                     }}
                   >

@@ -7,6 +7,23 @@ import { compose } from '../server/pdf.ts'
 import { draftResume, suggest } from '../server/orchestrator.ts'
 import { draftReview } from '../server/quality.ts'
 import { parseProposal } from '../server/assistant.ts'
+import { textTargets } from '../client/pdfText.ts'
+
+test('PDF selections target unique lines, prefer exact matches and leave ambiguous text alone', () => {
+  const find = textTargets({
+    ...blank(),
+    role: 'Designer',
+    summary: 'Designer and engineer\n• Built reusable components\nSkills',
+    skills: 'Figma\nFIGMA\nUI',
+  })
+  assert.deepEqual(find('designer'), { path: 'role', text: 'Designer', line: 0 })
+  assert.deepEqual(find('reusable components'), {
+    path: 'summary', text: 'Built reusable components', line: 1,
+  })
+  assert.equal(find('UI')?.path, 'skills')
+  assert.equal(find('summary')?.heading, true)
+  for (const text of ['figma', 'Skills', 'Design', 'summar', 'buil', '']) assert.equal(find(text), undefined)
+})
 
 test('all designs preserve document sections and link annotations', async () => {
   for (const template of templates) {

@@ -1,3 +1,4 @@
+import { preferences } from './storage.ts'
 import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { useRef, useState } from 'react'
 import {
@@ -199,8 +200,8 @@ export function ProjectList({ projects, open, current, busy, manage, review, job
   compact?: boolean
 }) {
   const [query, search] = useState('')
-  const [sort, setSort] = useState(() => !compact && localStorage.getItem('studio:sort') === 'name' ? 'name' : 'recent')
-  const [onlyJobs, setOnlyJobs] = useState(() => !compact && localStorage.getItem('studio:jobs') === 'on')
+  const [sort, setSort] = useState(() => !compact && preferences.getItem('studio:sort') === 'name' ? 'name' : 'recent')
+  const [onlyJobs, setOnlyJobs] = useState(() => !compact && preferences.getItem('studio:jobs') === 'on')
   const hasCopies = !compact && projects.some(p => p.jobCopy)
   const searchBox = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
@@ -240,11 +241,11 @@ export function ProjectList({ projects, open, current, busy, manage, review, job
         {!!query && <button aria-label="Clear search" onClick={clearSearch}><X /></button>}
       </div>
       {hasCopies && <button className="filter-jobs" aria-pressed={onlyJobs} onClick={() => {
-        localStorage.setItem('studio:jobs', onlyJobs ? 'off' : 'on')
+        preferences.setItem('studio:jobs', onlyJobs ? 'off' : 'on')
         setOnlyJobs(!onlyJobs)
       }}>Job copies</button>}
       {!compact && <select aria-label="Sort résumés" value={sort} onChange={e=>{
-        localStorage.setItem('studio:sort', e.target.value)
+        preferences.setItem('studio:sort', e.target.value)
         setSort(e.target.value)
       }}>
         <option value="recent">Recent</option><option value="name">Name A–Z</option>

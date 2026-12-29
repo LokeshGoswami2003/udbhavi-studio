@@ -453,7 +453,6 @@ header .home-link:hover { background: #ffffff1c; }
 .review-fields [data-field] { scroll-margin-block: 12px; }
 .design-action { background: #e6f2ec; color: #124f3e; font-size: 12px; font-weight: 590; flex-shrink: 0; }
 .design-action:hover { background: #d1e7dc; }
-.chat-intro .design-chat { margin: 7px auto 0; }
 @container (max-width: 690px) {
   .toolbar .design-action { display: none; }
 }
@@ -471,7 +470,6 @@ header .home-link:hover { background: #ffffff1c; }
   .notes-footer { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   dialog:has(.notes-footer) { max-height: 94dvh; }
 }
-@media(min-width:761px) { .chat-intro .design-chat { display: none; } }
 
 .import-intro:has(.design-opt-in) {
   display: grid;

@@ -51,16 +51,22 @@ export function safeLink(s: string) {
 
 // Compare whole URL tokens. A printed project path is not evidence of a
 // shorter profile address, and the path, query and fragment are case sensitive.
+const urlTokens = (source: string) => source.split(/[\s|<>"']+/u)
+const withoutSlash = (url: string) => url.replace(/\/$/, '')
+const printedToken = (token: string) =>
+  withoutSlash(token.replace(/^[([«]+/, '').replace(/[.,;)\]»]+$/, ''))
+
 export function hasExactUrl(source: string, url: string) {
-  const target = url.replace(/\/$/, '')
-  return source.split(/[\s|<>"']+/u).some(
-    (token) =>
-      token === url ||
-      token
-        .replace(/^[([«]+/, '')
-        .replace(/[.,;)\]»]+$/, '')
-        .replace(/\/$/, '') === target,
-  )
+  const target = withoutSlash(url)
+  return urlTokens(source).some((token) => token === url || printedToken(token) === target)
+}
+
+// Index once when checking many annotations. Keep literal tokens separate:
+// a final parenthesis or period may be part of the URL itself.
+export function indexPrintedUrls(source: string) {
+  const raw = new Set(urlTokens(source))
+  const printed = new Set(Array.from(raw, printedToken))
+  return (url: string) => raw.has(url) || printed.has(withoutSlash(url))
 }
 
 const bareGithub = /^(?:www\.)?github\.com\/[^\s|<>()[\]"']+$/i

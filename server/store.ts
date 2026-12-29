@@ -61,7 +61,8 @@ export function openStore(dir: string) {
       db.exec('COMMIT')
       return result
     } catch (e) {
-      db.exec('ROLLBACK')
+      // SQLite can already have rolled back on an I/O failure.
+      if (db.isTransaction) db.exec('ROLLBACK')
       throw e
     }
   }
@@ -81,7 +82,9 @@ export function openStore(dir: string) {
   }
   clean()
   const originals = new WeakMap<Project, string>()
-  function create(
+  // The caller owns the transaction so the initial sample can be inserted
+  // in the same commit as the guest and their session.
+  function insertProject(
     owner: string,
     title: string,
     resume: Resume,
@@ -126,29 +129,26 @@ export function openStore(dir: string) {
         },
       ],
     }
-    transaction(() => {
-      if (Number(db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(owner)?.n) >= 30)
-        throw new Problem(409, 'Résumé limit reached. Remove an old résumé to make room for another.')
-      if (originalId) {
-        const taken = new Set(db.prepare('SELECT title FROM projects WHERE owner=?').all(owner)
-          .map(row => String(row.title).toLowerCase()))
-        for (let i = 2; taken.has(p.title.toLowerCase()); i++) {
-          const [company, ...role] = title.split(' · ')
-          p.title = [company.slice(0, 65) + ' (' + i + ')', ...role].join(' · ').slice(0, 72)
-        }
-        title = p.title
-      }
-      db.prepare('INSERT INTO projects VALUES(?,?,?,?,?)').run(
-        p.id,
-        owner,
-        title,
-        JSON.stringify(p),
-        Date.now(),
+    if (Number(db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(owner)?.n) >= 30)
+      throw new Problem(409, 'Résumé limit reached. Remove an old résumé to make room for another.')
+    if (originalId) {
+      const taken = new Set(
+        db.prepare('SELECT title FROM projects WHERE owner=?').all(owner)
+          .map(row => String(row.title).toLowerCase()),
       )
-      snapshot(p, demo ? 'Sample résumé' : 'Initial draft')
-    })
-    originals.set(p, JSON.stringify(p))
+      const [company, ...role] = title.split(' · ')
+      for (let i = 2; taken.has(p.title.toLowerCase()); i++) {
+        p.title = [company.slice(0, 65) + ' (' + i + ')', ...role].join(' · ').slice(0, 72)
+      }
+    }
+    const body = JSON.stringify(p)
+    db.prepare('INSERT INTO projects VALUES(?,?,?,?,?)').run(p.id, owner, p.title, body, Date.now())
+    snapshot(p, demo ? 'Sample résumé' : 'Initial draft')
+    originals.set(p, body)
     return p
+  }
+  function create(...args: Parameters<typeof insertProject>) {
+    return transaction(() => insertProject(...args))
   }
   function copiedTurn(owner: string, turn: string) {
     const row = db.prepare("SELECT body FROM projects WHERE owner=? AND json_extract(body,'$.copyTurn.id')=?").get(owner, turn)
@@ -185,8 +185,9 @@ export function openStore(dir: string) {
     originals.set(next, body)
     return next
   }
+  const projectById = db.prepare('SELECT body FROM projects WHERE owner=? AND id=?')
   function get(owner: string, id: string, version?: number): Project {
-    const row = db.prepare('SELECT body FROM projects WHERE owner=? AND id=?').get(owner, id)
+    const row = projectById.get(owner, id)
     if (!row) throw new Problem(404, 'Project not found.')
     const p = JSON.parse(String(row.body)) as Project
     if (version !== undefined && p.version !== version)
@@ -200,19 +201,25 @@ export function openStore(dir: string) {
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token), owner, Date.now() + lifetime)
     return token
   }
+  const activeSession = db.prepare('SELECT owner FROM sessions WHERE token=? AND expires>?')
   function identify(token: string) {
-    return db
-      .prepare('SELECT owner FROM sessions WHERE token=? AND expires>?')
-      .get(digest(token), Date.now())?.owner as string | undefined
+    return activeSession.get(digest(token), Date.now())?.owner as string | undefined
   }
-  function guest() {
+  function insertGuest() {
     const id = randomUUID()
     db.prepare('INSERT INTO users(id) VALUES(?)').run(id)
-    create(id, 'Product Designer', sample, { demo: true })
+    insertProject(id, 'Product Designer', sample, { demo: true })
     return id
   }
+  function startGuestSession(previous: string) {
+    return transaction(() => {
+      const owner = insertGuest()
+      return { owner, token: session(owner, previous) }
+    })
+  }
+  const accountById = db.prepare('SELECT name,email FROM users WHERE id=? AND email IS NOT NULL')
   function account(owner: string) {
-    return db.prepare('SELECT name,email FROM users WHERE id=? AND email IS NOT NULL').get(owner) ?? null
+    return accountById.get(owner) ?? null
   }
   async function register(owner: string, name: string, email: string, password: string, token: string) {
     const salt = randomBytes(16).toString('hex')
@@ -234,20 +241,17 @@ export function openStore(dir: string) {
       throw new Problem(401, 'Incorrect email or password.')
     return String(record.id)
   }
+  const demoMessages = JSON.stringify(demoThread())
+  const guestProjects = db.prepare(`SELECT id FROM projects WHERE owner=? AND NOT (
+    title='Product Designer' AND json_extract(body,'$.version')=1
+    AND json_array_length(body,'$.threads')=1
+    AND json_extract(body,'$.threads[0].title')='Refine summary'
+    AND json_extract(body,'$.threads[0].messages')=?
+    AND json_extract(body,'$.threads[0].skipped') IS NULL
+    AND EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé')
+  )`)
   function guestWork(owner: string) {
-    if (account(owner)) return []
-    return db
-      .prepare(
-        `SELECT id FROM projects WHERE owner=? AND NOT (
-        title='Product Designer' AND json_extract(body,'$.version')=1
-        AND json_array_length(body,'$.threads')=1
-        AND json_extract(body,'$.threads[0].title')='Refine summary'
-        AND json_extract(body,'$.threads[0].messages')=?
-        AND json_extract(body,'$.threads[0].skipped') IS NULL
-        AND EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé')
-      )`,
-      )
-      .all(owner, JSON.stringify(demoThread()))
+    return account(owner) ? [] : guestProjects.all(owner, demoMessages)
   }
   function switchAccount(owner: string, previous: string, destination: string, transfer: boolean) {
     return transaction(() => {
@@ -318,7 +322,8 @@ export function openStore(dir: string) {
     get,
     session,
     identify,
-    guest,
+    guest: () => transaction(insertGuest),
+    startGuestSession,
     account,
     login,
     register,

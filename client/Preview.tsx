@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { preferences } from './storage.ts'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PaperSkeleton } from './DocumentProof.tsx'
 import { textTargets, type Target } from './pdfText.ts'
 import { loadPdf, renderPreview } from './io.ts'
@@ -63,10 +64,10 @@ export function Preview({
   const area = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ w: 0, h: 0 })
   const [zoom, setZoom] = useState<Mode>(() => {
-    const saved = localStorage.getItem('studio:zoom')
+    const saved = preferences.getItem('studio:zoom')
     return saved === 'width' ? 'width' : Number(saved) >= 25 && Number(saved) <= 200 ? Number(saved) : 'page'
   })
-  useEffect(() => { localStorage.setItem('studio:zoom', String(zoom)) }, [zoom])
+  useEffect(() => { preferences.setItem('studio:zoom', String(zoom)) }, [zoom])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [pages, setPages] = useState<HTMLElement[]>([])
@@ -86,7 +87,9 @@ export function Preview({
     window.getSelection()?.removeAllRanges()
   }
   const text = clicked?.text ?? selected
-  const currentTarget = clicked ?? (selected ? textTargets(resume)(selected) : undefined)
+  const canShow = size.w > 0 && size.h > 0
+  const find = useMemo(() => !busy && canShow ? textTargets(resume) : undefined, [resume, busy, canShow])
+  const currentTarget = clicked ?? (selected ? find?.(selected) : undefined)
   function act(fn: (text: string) => void) {
     fn(text)
     dismiss()
@@ -121,20 +124,18 @@ export function Preview({
   }, [])
   const saved = comparison?.saved
   const revealed = useRef<HTMLElement[] | null>(null)
-  const canShow = size.w > 0 && size.h > 0
   const canInteract = !!edit
   useEffect(() => {
-    if (busy || !canShow) return
-    const find = textTargets(resume)
+    if (!find) return
     const original = saved && textTargets(saved)
     targets.current = new WeakMap()
     // The overlay is a review aid only. Keep both the canvas and exported bytes unchanged.
     const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
     const baseline = saved ? normalize(JSON.stringify(saved)) : ''
-    const candidate = normalize(JSON.stringify(resume))
+    const candidate = saved ? normalize(JSON.stringify(resume)) : ''
     for (const sheet of pages) {
       for (const node of sheet.querySelectorAll('.selectable span')) {
-        const text = normalize(node.textContent ?? '')
+        const text = saved ? normalize(node.textContent ?? '') : ''
         const row = find(node.textContent ?? '')
         const prior = row && original?.(row.text)
         const moved = prior && (prior.path !== row?.path || prior.line !== row?.line)
@@ -150,7 +151,9 @@ export function Preview({
         )
       }
     }
-    if (saved && resume !== saved && revealed.current !== pages) {
+  }, [pages, saved, resume, find, canInteract])
+  useEffect(() => {
+    if (!busy && canShow && saved && resume !== saved && revealed.current !== pages) {
       const mark = area.current?.querySelector('.modified')
       if (mark && area.current?.clientHeight) {
         revealed.current = pages
@@ -159,7 +162,7 @@ export function Preview({
         else mark.scrollIntoView({ block: 'center', inline: 'nearest' })
       }
     }
-  }, [pages, saved, resume, busy, canShow, canInteract, zoom])
+  }, [pages, saved, resume, busy, canShow, zoom])
   const gap = size.h < 700 ? 12 : 18
   const width = Math.max(
     1,
