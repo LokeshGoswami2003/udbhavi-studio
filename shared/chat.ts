@@ -87,6 +87,7 @@ export const chatStages = {
 
 export type ChatStage = keyof typeof chatStages
 export type ChatControls = {
+  onFailure?: (retryable: boolean) => void
   progress?: (stage: ChatStage) => void
   onDelta?: (delta: string) => void
   onResetStream?: () => void

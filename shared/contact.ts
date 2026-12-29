@@ -1,14 +1,39 @@
 // Some PDF icon fonts extract as ordinary letters. Only discard standalone
 // artifacts when several occur alongside recognizable contact information.
 export function contactItems(text: string) {
+  // A Word header can be a single run. Preserve spaces within a place or
+  // phone number and split only complete, recognizable contact tokens.
+  const token = /(?:https?:\/\/|www\.|(?:linkedin|github)\.com\/)[^\s|•·]+|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|\+?\(?\d(?:[ ().-]*\d){6,14}|\b(?:LinkedIn|GitHub|GitLab|Portfolio|Website)\b(?=\s|$|[|•·])/gi
   const parts = text
+    .replace(/(https?:\/\/[^\s|]+[\/-])\r?\n[ \t]*(?=[\w-]+[ \t]*(?:$|\r?\n|[|•·]))/gi, '$1')
+    .replace(/\b(?:email|e-mail|tel|phone|mobile|location|address)\s*:\s*(?=\S)/gi, '')
+    .replace(token, (match, offset, source) => {
+      if (offset && !/[\s|•·,;:]/.test(source[offset-1])) return match
+      return ' | ' + match + ' | '
+    })
     .replace(/[\ue000-\uf8ff\ufffd\u0000-\u001f]/g, ' | ')
     .split(/[|•·]/)
     .map((s) => s.trim().replace(/^(?:[◆✉☎✆]|📍|📞|🔗|📧)\ufe0f?\s*/u, ''))
+    .map(s => s.replace(/^[,;]\s*|[,;]$/g, '').trim())
     .filter(Boolean)
+  const labels = new Set(parts.flatMap(s => {
+    const url = contactURL(s)
+    return url?.startsWith('http') ? [linkCaption(url, true).toLowerCase()] : []
+  }))
   const artifact = /^[RÓ®☎✉✆•]$/u
   const noisy = text.includes('@') && parts.filter((p) => artifact.test(p)).length >= 2
-  return parts.filter((p) => !noisy || !artifact.test(p))
+  return [...new Set(parts.filter(p => (!noisy || !artifact.test(p)) &&
+    (!profileLabel.test(p) || !labels.has(p.toLowerCase()))))]
+}
+
+export function contactURL(text: string) {
+  if (/^\+?[\d (][\d ().-]{6,}$/.test(text)) return 'tel:' + text.replace(/[^\d+]/g, '')
+  if (/^[^\s@]+@[^\s@]+\.[^\s]+$/.test(text)) return 'mailto:' + text
+  if (!/^(?:https?:\/\/|www\.)/i.test(text) && /^(?:asp\.net|[\w.-]+\.(?:js|ts|jsx|tsx|py|mod|java|cs|rb|go|rs))$/i.test(text)) return
+  if (/^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?::\d{1,5})?(?:\/\S*)?$/i.test(text)) {
+    const url = /^https?:/i.test(text) ? text : 'https://' + text
+    if (safeLink(url)) return url
+  }
 }
 
 export const profileLabel =

@@ -11,6 +11,7 @@ import {
   sinceReset,
   wantsPreview,
 } from './conversation.ts'
+import { isPostingOnly } from '../shared/job.ts'
 import { z } from 'zod'
 import { importGaps } from '../shared/importReview.ts'
 import { isDeepStrictEqual } from 'node:util'
@@ -565,6 +566,8 @@ export async function draftResume(
       resume: schema,
     })
     .parse(input)
+  if (data.mode === 'draft' && isPostingOnly(data.text))
+    throw new Problem(422, 'This looks like a job posting. What’s one task you’ve done that relates to this job?')
   const turn = modelTurn(invoke, model, 2, {
     ...controls,
     allowImages: controls.allowImages !== false && !textOnly(data.text),
@@ -643,6 +646,55 @@ function personalize(prompt: ModelInput, note?: string) {
     '\nUse coachingNote only for the applicant’s target audience, tone and style preferences. It is never evidence, a task, or permission to edit. The current request takes priority. Do not quote the note.'
 }
 
+// When a detailed first turn fails schema validation, keep literal applicant
+// facts in review. Never infer a language or employer from the posting.
+function partialIntroduction(r: Resume, request: string) {
+  const spoken = request.match(/(?:^|[.!?\n]\s*)I speak ([\p{L} ,&-]{2,150}?)(?=,?\s+but\b|[.!?\n]|$)/iu)?.[1]
+  if (!spoken || !/\b(?:volunteered|worked|helped|built|studied|created)\b/i.test(request)) return
+  const languages = spoken.split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean)
+  if (!languages.length || languages.some(x => !/^\p{Lu}[\p{L}-]*(?: \p{Lu}[\p{L}-]*)?$/u.test(x))) return
+  const key = customKeys.find(k => !r[k])
+  if (!key || customKeys.some(k => /languages/i.test(r.titles?.[k] ?? '')) || /^languages:/im.test(r.skills)) return
+  const next = structuredClone(r)
+  next.titles = { ...next.titles, [key]: 'Languages' }
+  next[key] = [{title: languages.join(', '), subtitle:'', dates:'', details:''}]
+  const name = request.match(/^I(?:['’]m| am) ([\p{Lu}][\p{L}'’-]+(?: [\p{Lu}][\p{L}'’-]+){1,3})(?=,|\.|\n)/u)?.[1]
+  const email = request.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0]
+  if (!r.name && name) next.name = name
+  if (!r.contact && email) next.contact = email
+  if (/\b(?:omit|leave out|exclude|private|do not include|don['’]?t include|don['’]?t mention)\b/i.test(request)) return
+  const parsed = schema.safeParse(next)
+  if (!parsed.success) return
+  return {reviewOnly:true, change:documentChange(parsed.data), text: 'I could verify your languages. I kept the rest of your message here. What title should I use for your ' + (/volunteered/i.test(request) ? 'volunteer role' : 'work') + '?'}
+}
+
+// Some models return a labeled proposal in prose. Only recover a single,
+// explicit replacement. It still goes through the normal evidence checks.
+function proposalPlan(raw: string, request: string, r: Resume) {
+  const data = jsonOutput(raw) as Record<string, unknown>
+  if (!data || typeof data.text !== 'string' || !Array.isArray(data.edits) || data.edits.length || data.pagePlan !== undefined) return raw
+  const body = data.text.trim()
+  const labeled = body.match(/(?:^|[.!:\n]\s*)(?:proposed |revised |new |suggested )?(summary|skills(?: section)?|second version|correction)\s*:\s*([\s\S]+)$/i)
+  const quote = (labeled?.[2] ?? body).match(/^["“]([^"”]+)["”](?:[. ]+(?:I[’']ll|I will|Would you like|Let me know|Please confirm|Once you).*)?$/i)
+  const rawValue = quote?.[1] ?? labeled?.[2]?.replace(/(?:(?:\r?\n\s*){1,}|[.!]\s+)(?:I[’']ll wait|I will wait|Would you like|Let me know|Please confirm|Once you|Say ["“]?(?:apply|yes))[\s\S]*$/i, '')
+  const value = rawValue?.trim()
+  if (!value || /[?]|(?:^|\n)(?:option|version) [12AB]\b/i.test(value)) return raw
+  const label = labeled?.[1] ?? ''
+  let path = ''
+  if (/skills/i.test(label) && /\bskills\b/i.test(request)) path = 'skills'
+  else if (/summary/i.test(request) && !/skills|correction/i.test(label)) path = 'summary'
+  else if (/correction/i.test(label) && quote) {
+    const words = new Set(request.toLowerCase().match(/\b[a-z]{4,}\b/g))
+    const matches = entryKeys(r).flatMap(key => r[key]!.flatMap((row,i) =>
+      row.details.split('\n').flatMap(line => {
+        const tokens = new Set(line.toLowerCase().match(/\b[a-z]{4,}\b/g))
+        return [...tokens].filter(w => words.has(w)).length >= 2 ? [{path:key+'.'+i+'.details',original:line}] : []
+      })))
+    if (matches.length === 1) return JSON.stringify({text:'Here’s the correction for review.', edits:[{op:'bullet', ...matches[0], value}]})
+  }
+  return path ? JSON.stringify({text:'Here’s the wording for review.', edits:[{op:'set', path, value}]}) : raw
+}
+
 export async function suggest(
   r: Resume,
   request: string,
@@ -675,6 +727,9 @@ export async function suggest(
       }
     request = pasted.request
   }
+  if (!quoted && !pasted && /\b(?:page break|start on (?:a )?new page|start .{1,40} on page (?:two|2)|(?:exactly|force|make (?:it|this)) (?:two|2) pages?)\b/i.test(request) &&
+      !/\b(?:one page|single page|remove (?:a |the )?page break)\b/i.test(request))
+    return {text:'Studio places page breaks automatically. I can’t force a section onto page two. You can adjust spacing in Résumé formatting and check the PDF preview.'}
   const pendingMessage = history.findLast(
     (m) =>
       m.from === 'studio' &&
@@ -756,6 +811,10 @@ export async function suggest(
       ({ layout }) => designFeedback(original.layout, layout),
       (a,b) => betterLayout(a.layout, b.layout),
     )
+    if (original.layout.pages === 1 && original.layout.fill[0] < 65 &&
+        /empty|blank|fill|use more|sparse|white ?space/i.test(request) &&
+        (result.layout.pages !== 1 || result.layout.fill[0] < original.layout.fill[0] + 5))
+      return { text: 'A short page is fine. Changing the spacing alone didn’t help enough, so I kept your layout and wording. What’s one more example of your work you could share?' }
     return describe(original.layout, result)
   }
   if (
@@ -865,7 +924,8 @@ export async function suggest(
       request,
       posting ?? chat.jobDescription,
     )
-    const readOnly = selectionAdvice || adviceOnly(request) || !!confirmation?.advice
+    const alternatives = /\b(?:two|2|both) (?:different |alternative |short )?(?:phrasings|versions|options|alternatives|ways to (?:say|phrase|write))\b/i.test(request)
+    const readOnly = alternatives || selectionAdvice || adviceOnly(request) || !!confirmation?.advice
     // Restrict only unambiguous single-section commands. Compound requests
     // and quoted job descriptions must still go through normal planning.
     const field = jobPreview || chat.copyScope === 'summary' ? 'summary' : (confirmation?.field ?? sectionRequest(request))
@@ -877,6 +937,9 @@ export async function suggest(
         ? advicePrompt(preview, request, messages, layout)
         : editPrompt(preview, request, messages, layout)
     personalize(basePrompt, chat.coachingNote)
+    basePrompt.system += '\nWrite in plain, friendly sentences. No Markdown, internal terms such as supplied rows, or invented controls. Ask at most one question. Omit relative dates and ask for a calendar year. Never claim a save or copy. For two alternative phrasings show both as numbered examples in text with edits empty.'
+    if (!readOnly && (wantsPreview(request) || chat.reviewFirst))
+      basePrompt.system += '\nFor a proposed replacement return the exact wording in edits now, never only in text. Studio will ask for approval before saving. Use one set or bullet operation for a single change.'
     if (chat.copyScope) {
       basePrompt.system += '\nStudio is creating a separate copy. Work on that copy only. Do not discuss creating or saving it. ' +
         (chat.copyScope === 'summary' ? 'Only set summary. Use two short sentences with one relevant achievement.' : 'Propose only the requested edits.')
@@ -910,6 +973,8 @@ export async function suggest(
         basePrompt.system +=
           '\nFor a fit check, use two short sentences. Connect one real example to the job, then ask about one missing requirement. Example tone only: “Your onboarding work fits what they need. Have you also trained new hires?” Use only the applicant’s own facts. Skip labels, rankings and secondary gaps.'
     }
+    if (alternatives)
+      basePrompt.system += '\nProvide exactly two short alternative wordings as 1. and 2. on separate lines. Do not edit, add a question or choose one.'
     if (confirmation?.advice) basePrompt.system += '\n' + confirmation.advice
     if ((!readOnly && (chat.reviewFirst || wantsPreview(request))) || pending)
       basePrompt.system +=
@@ -934,12 +999,14 @@ export async function suggest(
         prompt.system +=
           '\nKeep terms unique to the job posting out of the résumé, including the summary and bullets. Use a skill only if supported by the résumé or the applicant’s own account. A question or denial is not experience.'
     }
+    const recovery = !pending && !readOnly && !field && !quoted && !chat.copyScope && !passage
+      ? partialIntroduction(preview, request) : undefined
     proposal = await run(
       prompt,
       turn,
       async (raw) => {
         const { reviewLayout, preferredStarts, ...reply } = compileEdits(
-          raw,
+          !readOnly && (wantsPreview(request) || chat.reviewFirst) ? proposalPlan(raw, request, preview) : raw,
           preview,
           // "Bullet 2" is an address, never evidence of a result.
           jobPreview || namedBullet?.passage ? '' : evidence,
@@ -1058,6 +1125,7 @@ export async function suggest(
             denser(candidate.layout, previous.layout))),
       (error) => {
         let text: string
+        if (recovery) return
         if (error instanceof ScopeConflict) text = error.question
         else if (quoted || passage)
           text = 'I left that line unchanged. What do you want the reader to take away from it?'
@@ -1076,6 +1144,12 @@ export async function suggest(
         return { resume: preview, layout, reply: { text } }
       },
     )
+    .catch(error => {
+      if (!(error instanceof Problem) || error.status !== 422 || !recovery) throw error
+      return measure(preview, recovery, layout, chat.signal)
+    })
+    if (!proposal.reply.change && recovery && /\badd\b/i.test(request) && !adviceOnly(request))
+      proposal = await measure(preview, { ...recovery, text: proposal.reply.text || recovery.text }, layout, chat.signal)
     if (readOnly && /\b(?:career break|gap|time (?:off|away)|return(?:ing)? to work)\b/i.test(request) &&
         /\[[^\]]+\]/.test(proposal.reply.text))
       proposal.reply.text = 'You can keep the reason private. Try saying “I took time away from paid work and I’m ready to return. I’d be happy to talk about how my experience fits this role.”'

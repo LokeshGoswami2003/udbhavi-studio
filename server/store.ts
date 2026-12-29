@@ -31,6 +31,8 @@ export const digest = (s: string) => createHash('sha256').update(s).digest('hex'
 export const lifetime = 7 * 24 * 60 * 60 * 1000
 
 export function openStore(dir: string) {
+  const sharedLimit = Number(process.env.AI_SHARED_DAILY_CALLS ?? 50)
+  if (!Number.isSafeInteger(sharedLimit) || sharedLimit < 1) throw new Error('AI_SHARED_DAILY_CALLS must be a positive integer.')
   const unlimited = new Set(
     (process.env.AI_UNLIMITED_USER_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean),
   )
@@ -99,7 +101,7 @@ export function openStore(dir: string) {
       title,
       resume,
       version: 1,
-      ...(jobDescription && { jobCopy: true }),
+      ...(jobDescription && originalId && { jobCopy: true }),
       ...(copyTurn && { copyTurn }),
       ...(originalId && { originalId }),
       threads: [
@@ -127,6 +129,15 @@ export function openStore(dir: string) {
     transaction(() => {
       if (Number(db.prepare('SELECT count(*) AS n FROM projects WHERE owner=?').get(owner)?.n) >= 30)
         throw new Problem(409, 'Résumé limit reached. Remove an old résumé to make room for another.')
+      if (originalId) {
+        const taken = new Set(db.prepare('SELECT title FROM projects WHERE owner=?').all(owner)
+          .map(row => String(row.title).toLowerCase()))
+        for (let i = 2; taken.has(p.title.toLowerCase()); i++) {
+          const [company, ...role] = title.split(' · ')
+          p.title = [company.slice(0, 65) + ' (' + i + ')', ...role].join(' · ').slice(0, 72)
+        }
+        title = p.title
+      }
       db.prepare('INSERT INTO projects VALUES(?,?,?,?,?)').run(
         p.id,
         owner,
@@ -269,9 +280,10 @@ export function openStore(dir: string) {
       if (!exempt) {
         const personal = db.prepare('SELECT count FROM usage WHERE day=? AND owner=?').get(day, owner)
         const total = db.prepare('SELECT count FROM daily_attempts WHERE day=?').get(day)
-        if ((personalTurn && Number(personal?.count) >= 10) || Number(total?.count) >= 50) {
+        const shared = Number(total?.count ?? 0)
+        if (shared >= sharedLimit || (personalTurn && Number(personal?.count) >= 10)) {
           const reset = new Date(Date.parse(day) + 86400000)
-          const label = Number(total?.count) >= 50 ? 'Studio’s shared daily AI limit reached.' : 'Daily AI limit reached.'
+          const label = shared >= sharedLimit ? 'Studio’s shared daily AI limit reached.' : 'Daily AI limit reached.'
           throw new Problem(429, label + ' Resets ' + reset.toUTCString() + '. You can still edit and download your résumé.', reset.getTime())
         }
       }
@@ -279,6 +291,11 @@ export function openStore(dir: string) {
       db.prepare(
         'INSERT INTO daily_attempts VALUES(?,?) ON CONFLICT(day) DO UPDATE SET count=count+excluded.count',
       ).run(day, exempt ? 0 : 1)
+      if (!exempt) {
+        const count = Number(db.prepare('SELECT count FROM daily_attempts WHERE day=?').get(day)?.count)
+        if (count === Math.ceil(sharedLimit * 0.8) || count === sharedLimit)
+          console.info(JSON.stringify({ event:'shared_ai_usage', day, count, limit: sharedLimit }))
+      }
       if (personalTurn) db.prepare(
         'INSERT INTO usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET count=count+1',
       ).run(owner, day)

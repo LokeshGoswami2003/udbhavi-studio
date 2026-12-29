@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { loadPdf } from './io.ts'
 import { pdfCheck } from '../shared/pdfCheck.ts'
 import { entryKeys, type Resume } from '../shared/resume.ts'
-import { contactItems, normalizeGithubUrl, linkKey, safeLink } from '../shared/contact.ts'
+import { contactItems, contactURL, linkKey, safeLink } from '../shared/contact.ts'
 
 export const pdfCheckTitle = 'Check text & order'
 
@@ -16,7 +16,8 @@ async function readPages(blob: Blob, signal: AbortSignal) {
       const page = await pdf.getPage(n)
       const { items } = await page.getTextContent()
       for (const link of await page.getAnnotations()) {
-        if (link.subtype === 'Link' && link.url && safeLink(link.url)) links.add(linkKey(link.url))
+        const target = link.url ?? link.unsafeUrl
+        if (link.subtype === 'Link' && target && (safeLink(target) || /^(?:mailto|tel):/i.test(target))) links.add(linkKey(target))
       }
       pages.push(items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : '') : '')).join(''))
     }
@@ -53,10 +54,10 @@ export function PdfCheck({
   if (!result.pages) return <p role="alert">Couldn’t read this PDF. Reopen the check to try again.</p>
   const { issues, missing } = pdfCheck(resume, result.pages, warnings)
   const expected = new Set([
-    ...contactItems(resume.contact).map(s => normalizeGithubUrl(s) ?? s),
+    ...contactItems(resume.contact).map(contactURL),
     ...entryKeys(resume).flatMap(k => resume[k]!.flatMap(row => [row.link, ...(row.extraLinks ?? [])])),
     ...(resume.credentialLinks ?? []).map(ref => ref.url),
-  ].filter((s): s is string => !!s && safeLink(s)).map(linkKey))
+  ].filter((s): s is string => !!s && (safeLink(s) || /^(?:mailto|tel):/i.test(s))).map(linkKey))
   const matched = [...expected].filter(link => result.links?.has(link)).length
   if (matched < expected.size) issues.push('Some links are missing from the PDF. Check the contact line and linked entries.')
   return (
@@ -66,7 +67,7 @@ export function PdfCheck({
         {issues.length || missing.length ? 'Review before sending' : 'Key details came through'}
       </h3>
       {!issues.length && !missing.length && <p>Your name, contact information and section order are readable in the PDF.</p>}
-      {expected.size > 0 && <p>{matched} of {expected.size} web links matched the saved addresses. We haven’t opened the sites.</p>}
+      {expected.size > 0 && <p>{matched} of {expected.size} links matched the saved addresses. We haven’t opened the sites.</p>}
       {issues.length > 0 && (
         <ul>
           {issues.map((s, i) => (

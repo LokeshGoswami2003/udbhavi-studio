@@ -1,4 +1,4 @@
-import { copyPlan, forgetsJob, resetsChat, protectOriginal } from './conversation.ts'
+import { clarifyDestination, copyPlan, forgetsJob, resetsChat, protectOriginal } from './conversation.ts'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
@@ -13,6 +13,7 @@ import {
   maxCoachingNote,
   chatStream,
   editShortcut,
+  reviewDecision,
   maxThreads,
   type ChatEvent,
   type ChatStage,
@@ -35,6 +36,7 @@ import { startCoaching, continueCoaching } from './coaching.ts'
 import { Problem, openStore, lifetime, digest } from './store.ts'
 import type { Generate } from './assistant.ts'
 import { draftResume, suggest } from './orchestrator.ts'
+import { jobTitle } from '../shared/job.ts'
 import { compose, recentLayouts } from './renderQueue.ts'
 import { trackWork } from './turnMetrics.ts'
 
@@ -409,12 +411,15 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         resume: schema.optional(),
         review: z.string().trim().max(2500).optional(),
         coach: z.boolean().optional(),
+        jobDescription: z.string().trim().min(1).max(12000).optional(),
       })
       .parse(req.body)
+    if (data.jobDescription) checkAccess(res.locals.owner)
     const r = data.resume ?? blank()
     res.json(
       store.create(res.locals.owner, data.title, r, {
         review: data.review,
+        jobDescription: data.jobDescription,
         kimiReview: !!data.review && recentOpenings.has(openingKey(res.locals.owner, data.review)),
         opening: data.coach && !bedrock ? startCoaching(r) : undefined,
       }),
@@ -569,7 +574,10 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         p.resume = savedResume(p, base - 1)
         const redo = action.direction === 'redo'
         message.status = redo ? 'applied' : 'undone'
-        if (redo) message.reappliedAt = base + 1
+        if (redo) {
+          message.reappliedAt = base + 1
+          message.savedTitle = p.title
+        }
         t.revision = action.revision + 1
         reason = redo ? 'Redid a chat edit' : 'Undid a chat edit'
         break
@@ -610,6 +618,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         msg.status = action.accept ? 'applied' : 'discarded'
         if (action.accept) {
           p.resume = applyChange(p.resume, msg.change)
+          msg.savedTitle = p.title
           reason =
             msg.change.field === 'projectDetails'
               ? 'Revised project'
@@ -676,7 +685,8 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             'Another reply is in progress in this chat. Try again when it finishes.',
           )
         const context = t.messages.slice(t.contextStart ?? 0)
-        const plan = action.ai ? copyPlan(action.text, context, t.jobDescription) : undefined
+        const clarify = action.ai && clarifyDestination(action.text, context)
+        const plan = action.ai && !clarify ? copyPlan(action.text, context, t.jobDescription) : undefined
         if (plan && t.messages.some(m => m.change && !m.status && m.base === base))
           throw new Problem(409, 'Apply or discard the pending change before making a copy.')
         const protect = protectOriginal(action.text)
@@ -689,6 +699,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             'Chat now uses Kimi. Refresh to continue or use Edit for manual changes.',
           )
         let reply
+        let usedModel = false
         const reset = resetsChat(action.text)
         const detach = forgetsJob(action.text)
         if (detach && t.messages.some((m) => m.change && !m.status && m.base === base))
@@ -716,14 +727,21 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         const onDelta = (delta: string) => writeEvent({ delta })
         const onResetStream = () => writeEvent({ resetStream: true })
         try {
-          if (plan && !plan.pasted && (!plan.edit || (!plan.job && /\b(?:this|that|the) (?:job|posting|position)\b/i.test(plan.intro)))) {
+          if (clarify) {
+            reply = { chooseDestination: true, text: 'Which résumé should I work on? Open the intended file in Your résumés, or say “make a new copy” or “edit this one”. Nothing has changed.' }
+          } else if (action.ai && reviewDecision(action.text) !== undefined) {
+            reply = { text: 'There’s no current preview to apply. Which part would you like to change?' }
+          } else if (plan && !plan.pasted && (!plan.edit || (!plan.job && /\b(?:this|that|the) (?:job|posting|position)\b/i.test(plan.intro)))) {
             reply = { text: plan.job ? 'Which part of your experience would you like to highlight?' : 'What would you like to change in this copy? You can paste a job description here.' }
           } else reply = await trackWork('chat', controller.signal, () =>
             suggest(
               p.resume,
               plan ? (plan.intro || 'How well do I match this job?') : action.text,
               reset || plan ? [] : resending ? context.slice(0, -2) : context,
-              action.ai ? reserve(res) : undefined,
+              action.ai ? (() => {
+                const charge = reserve(res)
+                return () => { usedModel = true; return charge() }
+              })() : undefined,
               model,
               {
                 version: base,
@@ -769,11 +787,12 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         t = thread(p, action.thread)
         if (t.revision !== previousRevision || JSON.stringify(t.messages) !== previousMessages)
           throw new Problem(409, 'This conversation changed. Reload before continuing.')
+        reply.text = reply.text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/\b(?:the )?supplied rows\b/gi, 'your résumé')
         if (plan) {
           // One atomic insert after verification. Never save the source, even
           // when the model claims to have applied an edit or refuses to copy.
           const suffix = plan.label || (plan.job ? 'Job' : 'Copy')
-          const name = p.title.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
+          const name = plan.label ? jobTitle(plan.label) : p.title.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
           const text = reply.change
             ? (plan.summary ? 'Here’s a new summary to review in your copy.' : 'Here’s a change to review in your copy.')
             : /(?:cannot|can’t|can't|unable to).{0,35}copy/i.test(reply.text)
@@ -785,7 +804,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             conversation: [
               { from: 'you', text: action.text },
               { ...reply, from: 'studio', text: 'Your original is unchanged. ' + text, base: 1,
-                provider: 'kimi', turnId: action.turnId, requestHash, reviewOnly: !!reply.change,
+                provider: usedModel ? 'kimi' : undefined, turnId: action.turnId, requestHash, reviewOnly: !!reply.change,
                 before: reply.change ? readField(p.resume, reply.change) : undefined },
             ],
           })
@@ -821,13 +840,14 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           from: 'studio',
           ...reply,
           ...(action.turnId && { turnId: action.turnId, requestHash }),
-          provider: action.ai ? 'kimi' : undefined,
+          provider: usedModel ? 'kimi' : undefined,
           base,
           before: reply.change ? readField(p.resume, reply.change) : undefined,
         })
         if ((action.direct ?? action.ai) && reply.change && !reply.reviewOnly) {
           p.resume = applyChange(p.resume, reply.change)
           t.messages.at(-1)!.status = 'applied'
+          t.messages.at(-1)!.savedTitle = p.title
           reason = 'Edited in chat'
         }
         break

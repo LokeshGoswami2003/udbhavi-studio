@@ -248,6 +248,7 @@ export type Reply = {
   text: string
   jobEvidence?: { requirement: string; source?: string; quote?: string; partial?: boolean }[]
   designOnly?: boolean
+  chooseDestination?: boolean
   bulletClarification?: boolean
   change?: Change
   coach?: Coaching
@@ -258,6 +259,7 @@ export type Message = Reply & {
   from: 'you' | 'studio'
   // Keep the original proposal base stable when a saved edit is redone.
   reappliedAt?: number
+  savedTitle?: string
   turnId?: string
   requestHash?: string
   provider?: 'kimi'

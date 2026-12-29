@@ -42,6 +42,7 @@ const allowed = [
   'KIMI_VISUAL_REVIEW',
   'STUDIO_TIMINGS',
   'AI_UNLIMITED_USER_IDS',
+  'AI_SHARED_DAILY_CALLS',
   'PUBLIC_ORIGIN',
 ]
 for (const file of ['.env', '.env.example']) {

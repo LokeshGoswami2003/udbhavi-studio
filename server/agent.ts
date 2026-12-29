@@ -527,16 +527,17 @@ function checkSkills(value: string, source: string, allowInflection = false) {
   const body = value.replace(/^(.*?):\s+/gm, (raw, label: string) =>
     skillLabels.test(label.trim()) ? '' : raw,
   )
-  if (
-    tokens(body).some(
-      (t) =>
-        !known.has(t) &&
-        !(stems && t.length >= 3 && !/[.+#]/.test(t) && stems.has(stemWord(t))) &&
-        !['and', 'with', 'of', 'the', 'in', 'for'].includes(t),
-    )
+  const unsupported = tokens(body).filter(
+    (t) =>
+      !known.has(t) &&
+      !(stems && t.length >= 3 && !/[.+#]/.test(t) && stems.has(stemWord(t))) &&
+      !['and', 'with', 'of', 'the', 'in', 'for'].includes(t),
   )
+  if (unsupported.length)
     throw new ScopeConflict(
-      'Use only supplied skills. Do not treat a question, denial, job requirement or your own suggestion as evidence. Ask for an example with empty edits if needed.',
+      'Use only supplied skills. Unsupported: ' +
+        [...new Set(unsupported)].slice(0, 6).join(', ') +
+        '. Do not treat a question, denial, job requirement or your own suggestion as evidence. Ask for an example with empty edits if needed.',
       'I left your skills unchanged. Which tool have you used, and what did you do with it?',
     )
 }
@@ -549,10 +550,41 @@ function workEvidence(notes: string) {
     .replace(/\b(?:don['’]?t|do not|never|haven['’]?t|have not|no experience (?:with|in))\s+[^.!?;\n]*/gi, ' '))
 }
 
-const namedTools = /\b(?:excel|powerpoint|salesforce|zendesk|jira|tableau|power bi|sap|quickbooks|shopify|slack|figma|python|javascript|typescript|react|angular|docker|kubernetes|kafka|mysql|postgresql|aws|azure|gcp|sql|terraform|openai|chatgpt|google sheets|microsoft office)\b/gi
+// Keep negative instructions out of the evidence even when another clause
+// mentions the same topic. Never echo private exclusions in review warnings.
+function exclusions(text: string) {
+  const blocked = new Set<string>()
+  const requests = /\b(?:leave (?:out )?|omit |exclude |keep (?:private )?|(?:don['’]?t|do not|never) (?:include|mention|list|add|show) |(?:have )?no (?:experience (?:with|in)|knowledge of) |never (?:used|worked with) |(?:haven['’]?t|have not|didn['’]?t) (?:used?|worked? with) )([^.!?;\n]{1,120})/gi
+  for (const [all, words] of text.matchAll(requests)) {
+    if (/^(?:leave|keep) /i.test(all) && !/\b(?:off|out|private|confidential|unmentioned)\b/i.test(all)) continue
+    const subject = words.split(/\b(?:out|off|private|confidential|but|however|from|on (?:my|the)|and (?:please|don|do|I))\b/i)[0]
+    for (const word of subject.toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? []) {
+      if (!/^(?:a|an|i|my|the|our|any|that|this|or|and|stuff|details?|information|about|to|with|of|it|please|in|for|resume|résumé|cv|experience|work|skills?|reason)$/.test(word))
+        blocked.add(stemWord(word))
+    }
+  }
+  if (blocked.has('family')) for (const word of ['family','caregiver','caregiving','parent','child','children','relative']) blocked.add(stemWord(word))
+  return (value: string) => (value.toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? []).some(w => blocked.has(stemWord(w)))
+}
+
+const relativeDate = /\b(?:(?:last|this|next) (?:year|month|summer|winter|spring|fall|autumn|semester)|(?:a|one|two|\d+) (?:years?|months?) ago)\b/i
+
+function checkDuties(value: string, source: string) {
+  for (const claim of [
+    /\b(?:supervis\w*|oversaw|oversee\w*|managed (?:a |the )?(?:team|department|staff))\b/i,
+    /\b(?:approv\w*|authori[sz]\w*|sign(?:ed)? off)\b/i,
+    /\bpayroll\b/i, /\b(?:hired|recruited|recruitment|hiring)\b/i,
+    /\b(?:budget(?:s|ing)?|purchasing|procurement)\b/i,
+    /\b(?:audited|auditing|audits?)\b/i,
+  ]) if (claim.test(value) && !claim.test(source)) requireRevision('Keep only responsibilities the applicant described.')
+}
+
+const namedTools = /\b(?:excel|powerpoint|zoho|cobol|salesforce|zendesk|jira|tableau|power bi|sap|quickbooks|shopify|slack|figma|python|javascript|typescript|react|angular|docker|kubernetes|kafka|mysql|postgresql|aws|azure|gcp|sql|terraform|openai|chatgpt|google sheets|microsoft office)\b/gi
 function checkTools(value: string, source: string) {
   const names = [
     ...(value.match(namedTools) ?? []),
+    ...Array.from(value.matchAll(/\b(?:[Uu]sed|[Ii]mplemented|[Dd]eployed|[Ll]earned|[Oo]perated|[Aa]dministered)\s+([A-Z][a-zA-Z0-9.+#-]{2,})/g), m => m[1]),
+    ...(value.match(/\b[A-Z]{3,}\b/g) ?? []).filter(w => !/^(?:THE|AND|FOR|WITH|FROM|PRESENT|USD|INR|GBP|EUR|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)$/.test(w)),
     ...(value.match(/\b[A-Z][a-z]+[A-Z][a-zA-Z]*\b/g) ?? []),
     ...Array.from(value.matchAll(/\b(?:using|via|with|in|on)\s+([A-Z][a-zA-Z0-9.+#-]{2,})/g), m => m[1]),
   ]
@@ -1038,6 +1070,7 @@ export function compileEdits(
     ...entryKeys(r).flatMap((s) => r[s]!.flatMap((e) => [e.title, e.subtitle, e.details, e.dates])),
   ].join('\n')
   const source = [savedContent, userText, ...bareGithubUrls(userText)].join('\n')
+  const excluded = exclusions(userText)
   const experienceSource = savedContent + '\n' + workEvidence(userText)
   // Resolve the template before applying overrides. Keep content operations
   // in their original order so move and transfer indices remain valid.
@@ -1115,7 +1148,7 @@ export function compileEdits(
           )
         }
         if (field === 'skills' && value !== r.skills)
-          checkSkills(value, savedContent + '\n' + skillClaims(userText))
+          checkSkills(value, savedContent + '\n' + skillClaims(userText), true)
         if (groundTerms && field === 'role') checkTerms(value, source)
         if (field === 'credentials') next = withCredentials(next, value)
         else next[field] = value
@@ -1204,10 +1237,30 @@ export function compileEdits(
     }
   }
   const validated = schema.parse(next)
+  let missingYear = ''
+  const checkNew = (value = '', prior = '') => {
+    if (value === prior) return
+    if (excluded(value)) requireRevision('Remove the detail the applicant asked to leave out.')
+    checkDuties(value, experienceSource)
+  }
+  for (const key of contentFields.options) checkNew(validated[key], r[key])
+  for (const [key, title] of Object.entries(validated.titles ?? {}))
+    checkNew(title, r.titles?.[key as keyof NonNullable<Resume['titles']>])
+  for (const key of entryKeys(validated)) {
+    for (const [i, item] of validated[key]!.entries()) {
+      const prior = r[key]?.[i]
+      for (const field of ['title','subtitle','details','dates'] as const) checkNew(item[field], prior?.[field])
+      if (prior?.dates !== item.dates && relativeDate.test(item.dates)) {
+        item.dates = prior?.dates ?? ''
+        missingYear = item.title
+      }
+    }
+  }
   if (r.summary && !validated.summary) removedLabels.push('your summary')
   if (validated.lead && !validated[validated.lead]?.length && validated.lead !== r.lead)
     requireRevision('Only lead with sections containing text.')
   if (isDeepStrictEqual(r, validated)) return { text: 'Your résumé already matches the proposed edits.' }
+  if (missingYear) return { text: 'What calendar year should I use for “' + missingYear + '”? I left the date unchanged for now.', reviewOnly: true, change: documentChange(validated) }
   // Counting rows misses replacements. A job addition may close an old role
   // and reorder rows, but should not silently overwrite existing content.
   if (edits.some((edit) => edit.op === 'add' && edit.path === 'experience')) {
@@ -1328,10 +1381,11 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   const seed = input.resume
   const source = [input.text, seed.role].join('\n')
   const evidence = input.mode === 'draft' ? workEvidence(input.text) : source
+  const excluded = exclusions(input.text)
   const omitted = new Map<string, string[]>()
   const noteOmitted = (label: string, sample?: string) => {
     const list = omitted.get(label) ?? []
-    const clean = sample?.trim().replace(/\s+/g, ' ').slice(0, 40)
+    const clean = sample && !excluded(sample) && sample.trim().replace(/\s+/g, ' ').slice(0, 40)
     if (clean && !list.includes(clean) && list.length < 3) list.push(clean)
     omitted.set(label, list)
   }
@@ -1347,6 +1401,19 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
       noteOmitted(label, detail ?? sample)
       return false
     }
+  }
+  if (input.mode === 'draft') {
+    for (const [key, title] of Object.entries(resume.titles ?? {})) {
+      if (excluded(title) || !verified('heading', () => { checkTools(title.replace(/\b(?:LANGUAGES|SKILLS|WORK|EXPERIENCE|EDUCATION|PROJECTS|VOLUNTEERING|CERTIFICATES|INTERESTS|COURSEWORK|CERTIFICATIONS)\b/g, ''), evidence); checkDuties(title, evidence) }))
+        delete resume.titles![key as keyof NonNullable<Resume['titles']>]
+    }
+    if (resume.summary) resume.summary = resume.summary.split(/(?<=[.!?])\s+/).filter(sentence =>
+      verified('summary', () => {
+        if (excluded(sentence)) requireRevision('Respect exclusions.')
+        checkDuties(sentence, evidence)
+        checkTools(sentence, evidence)
+        checkEvidence(sentence, source)
+      })).join(' ')
   }
   const sourceLinks = new Set(input.links)
   const linkSource = [source, ...bareGithubUrls(input.text), ...sourceLinks].join('\n')
@@ -1364,12 +1431,14 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
         const label = match?.[1]
         const parts = line.slice(match?.[0].length ?? 0).split(/[,;·]/).map(s => s.trim()).filter(Boolean)
         const kept = parts.filter(skill => verified('skills', () => {
+          if (excluded(skill)) requireRevision('Respect exclusions.')
           checkEvidence(skill, evidence)
           checkSkills(skill, evidence, true)
         }, skill))
         if (!kept.length) return []
         const prefix =
-          label &&
+          label && !excluded(label) &&
+          !label.toLowerCase().split(/\s+/).every(w => kept.join(' ').toLowerCase().split(/\W+/).some(t => stemWord(t) === stemWord(w))) &&
           (skillLabels.test(label) ||
             (() => {
               try {
@@ -1384,6 +1453,7 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
       continue
     }
     if (input.mode === 'draft' && !verified(key, () => {
+      if (excluded(value)) requireRevision('Respect exclusions.')
       if (key === 'role') checkTerms(value, source)
       if (key === 'summary' || key === 'credentials') {
         checkProse(value)
@@ -1409,11 +1479,19 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
   for (const key of lists) {
     if (input.mode === 'draft' && resume[key]) {
       resume[key] = resume[key].filter(item => verified(key, () => {
+        if (excluded([item.title,item.subtitle,item.dates].join(' '))) requireRevision('Respect exclusions.')
+        checkDuties(item.title + ' ' + item.subtitle, evidence)
+        if (relativeDate.test(item.dates)) {
+          item.dates = ''
+          noteOmitted('dates')
+        }
         if (key === 'experience') checkEmployment(item, evidence, false, true)
         else checkTerms(item.title + ' ' + item.subtitle, evidence, true)
         checkEvidence([item.title, item.subtitle, item.dates].join('\n'), evidence)
         item.details = item.details.split('\n').filter(line => verified('work details', () => {
+          if (excluded(line)) requireRevision('Respect exclusions.')
           checkProse(line)
+          checkDuties(line, evidence)
           checkTools(line, evidence)
           checkEvidence(line, evidence, '', key + ' entry')
         }, line)).join('\n')
@@ -1550,7 +1628,7 @@ export function compileDraft(raw: string, input: DraftInput, recover = false) {
       )
       .join('\n')
   }
-  const notes = [text]
+  const notes = [omitted.has('dates') ? 'What calendar year should I put on the entry without a date?' : excluded(text) && input.mode === 'draft' ? 'What’s one task you’d like to highlight?' : text]
   if (omitted.size) {
     const details = [...omitted.entries()].map(([k, items]) => {
       const name = k === 'role' ? 'headline' : k.startsWith('custom') ? 'extra section' : k

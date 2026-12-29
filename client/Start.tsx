@@ -71,7 +71,7 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
           <Search />
           <input
             aria-label="Search templates"
-            placeholder="Search role or layout"
+            placeholder="Find a layout"
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -79,6 +79,7 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
             <button className="clear-gallery" onClick={() => { search(''); filter('All') }}>Clear filters</button>
           )}
         </div>
+        <details className="filter-options"><summary>Filter layouts{category !== 'All' ? ' · ' + category : ''}</summary>
         <div className="filters">
           {categories.map((c) => (
             <button key={c} aria-pressed={category === c} onClick={() => filter(c)}>
@@ -86,6 +87,7 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
             </button>
           ))}
         </div>
+        </details>
         <div className="tiles">
           {choices.map((t) => (
             <button

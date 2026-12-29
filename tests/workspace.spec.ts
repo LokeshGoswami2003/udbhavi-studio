@@ -248,6 +248,7 @@ test('onboarding, role-specific recommendations, guided missing answers and layo
     .locator('.tile img')
     .evaluateAll((images) => Promise.all(images.map((i) => (i as HTMLImageElement).decode())))
   await page.screenshot({ path: info.outputPath('templates.png') })
+  await page.getByText('Filter layouts', { exact: true }).click()
   await button('Creative').click()
   await page.getByLabel('Search templates').fill('graphic')
   await expect(page.locator('.tile')).toHaveCount(1)

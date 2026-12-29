@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reviewDecision } from '../shared/chat.ts'
+import { contactItems, contactURL } from '../shared/contact.ts'
+import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { blank, sectionOrder, sample } from '../shared/resume.ts'
-import { copyPlan, wantsPreview } from '../server/conversation.ts'
+import { clarifyDestination, copyPlan, wantsPreview } from '../server/conversation.ts'
 import { requestsDesign } from '../server/design.ts'
 import { draftResume, suggest } from '../server/orchestrator.ts'
+import { buildDocx } from '../client/docxExport.ts'
 import { mapText } from '../client/importText.ts'
 
 test('one explicit decision maps to the current preview, questions and compound requests do not', () => {
@@ -232,4 +235,109 @@ test('unsupported tool refusals name the blocked tool instead of mentioning a re
   )
   assert.doesNotMatch(reply.text, /that requirement/i)
   assert.match(reply.text, /tableau/i)
+})
+
+test('copy destination clarity distinguishes this copy, new copy and ambiguous references', () => {
+  assert.equal(clarifyDestination('Looks good, apply it to the second version only.', []), true)
+  assert.equal(clarifyDestination('Apply the summary to my Fern Bank copy only. Leave this one as it is.', []), true)
+  assert.equal(clarifyDestination('Please make a new copy for this job and leave this one alone.', []), false)
+  assert.equal(clarifyDestination('Rewrite my summary in a second version. Please leave this one alone.', []), false)
+  assert.equal(clarifyDestination('Can you write a two-line summary for this copy?', []), false)
+  assert.equal(
+    copyPlan('Can you write a two-line summary for this copy?', [], 'Job description: Support at Mango.'),
+    undefined,
+  )
+  assert.equal(
+    copyPlan('Show me a new version of my summary. I just want to compare the wording.', []),
+    undefined,
+  )
+  assert.ok(wantsPreview('Show me two alternative phrasings of my summary.'))
+  assert.equal(clarifyDestination('Sure', [{ from: 'studio', text: 'Which résumé?', chooseDestination: true }]), true)
+  assert.equal(clarifyDestination('Cancel', [{ from: 'studio', text: 'Which résumé?', chooseDestination: true }]), false)
+})
+
+test('posting detection and company-first titles keep ads out of drafts', async () => {
+  const posting = 'Job description: Support Associate at Mango River.\nWe are hiring a support associate to answer 40 calls a day.'
+  assert.equal(isPostingOnly(posting), true)
+  assert.equal(isPostingOnly('Worked as a cashier at Sun Mart from 2019 to 2022.'), false)
+  assert.equal(jobTitle(posting), 'Mango River · Support Associate')
+  await assert.rejects(
+    () => draftResume({ mode: 'draft', text: posting, resume: blank() }, () => { throw Error('should not call model') }),
+    /job posting/i,
+  )
+})
+
+test('contact splitting deduplicates LinkedIn labels and preserves mailto/tel links', () => {
+  const items = contactItems('Bengaluru sana.test@example.org LinkedIn https://www.linkedin.com/in/sana-test')
+  assert.deepEqual(items, ['Bengaluru', 'sana.test@example.org', 'https://www.linkedin.com/in/sana-test'])
+  assert.equal(contactURL('sana.test@example.org'), 'mailto:sana.test@example.org')
+  assert.equal(contactURL('+91 98765 43210'), 'tel:+919876543210')
+  const wrapped = contactItems('Pune | https://github.com/dev-\nmenon | Email: dev@example.org')
+  assert.deepEqual(wrapped, ['Pune', 'https://github.com/dev-menon', 'dev@example.org'])
+  const docx = buildDocx({ ...sample, contact: 'Bengaluru sana.test@example.org LinkedIn https://www.linkedin.com/in/sana-test' })
+  assert.ok(docx.size > 0)
+})
+
+test('prose proposals recover cleanly without saving sign-off lines, and bad drafts still return partial facts', async () => {
+  const base = {
+    ...blank(),
+    name: 'Ira Paul',
+    skills: 'Customer service, returns, cash handling',
+    experience: [{ title: 'Cashier', subtitle: 'Sun Mart', dates: '2019–2022', details: 'Helped shoppers with returns.' }],
+  }
+  const reply = await suggest(
+    base,
+    'Show me a cleaner skills section and wait for my approval before saving.',
+    [],
+    () => {},
+    async () => JSON.stringify({
+      text: 'Here is a cleaner skills section:\nSkills: Returns, cash handling\n\nI’ll wait for your approval before saving.',
+      edits: [],
+    }),
+  )
+  assert.equal(reply.reviewOnly, true)
+  assert.equal(reply.change?.value, 'Returns, cash handling')
+
+  const noBreak = await suggest(base, 'Add a page break so Projects starts on page 2.', [], () => {
+    throw Error('should not call model')
+  })
+  assert.match(noBreak.text, /automatically/i)
+  assert.doesNotMatch(noBreak.text, /\*\*/)
+
+  const leaked = await draftResume(
+    {
+      mode: 'draft',
+      text: 'Ira Paul. Cashier at Sun Mart from 2019 to 2022. Helped shoppers with returns. Took time off to care for family. Leave family stuff off my resume. I have no experience with COBOL.',
+      resume: blank(),
+    },
+    () => {},
+    async () => JSON.stringify({
+      text: 'Looks good.',
+      resume: {
+        name: 'Ira Paul',
+        experience: [{
+          title: 'Cashier',
+          subtitle: 'Sun Mart',
+          dates: 'last year',
+          details: 'Helped shoppers with returns.\nUsed Zoho to log returns.\nWrote COBOL reports.\nSupervised the store and approved payroll.\nTook time off to care for family.',
+        }],
+      },
+    }),
+  )
+  const serialized = JSON.stringify(leaked.resume)
+  assert.match(serialized, /Sun Mart/)
+  assert.match(serialized, /returns/i)
+  assert.doesNotMatch(serialized, /Zoho|COBOL|payroll|Supervised|family|last year/i)
+
+  const partial = await suggest(
+    blank(),
+    'I’m Ari Das, ari.das@example.org, Kochi. I volunteered at Oak Library in 2025. I speak Hindi and English, but I have never used Excel.',
+    [],
+    () => {},
+    async () => JSON.stringify({ invalid: true }),
+    { reviewFirst: true },
+  )
+  assert.equal(partial.reviewOnly, true)
+  assert.match(partial.change?.value ?? '', /Hindi, English/)
+  assert.doesNotMatch(partial.change?.value ?? '', /Excel/)
 })

@@ -286,6 +286,30 @@ header .export { gap: 6px; }
 .rewrite-more { margin-top: 8px; font-size: 13px; color: var(--green); }
 .rewrite-more summary { cursor: pointer; }
 .chat-continuation { color: var(--muted); margin-bottom: 6px; }
+.visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.change-destination { display:block; color:var(--muted); margin:4px 0; font-size:12px; overflow-wrap:anywhere; }
+.mobile-decision { display:none; }
+.filter-options { margin:12px 0; }
+.filter-options summary { cursor:pointer; font-size:13px; color:var(--green); }
+.gallery .find input { flex:1; min-width:0; }
+.row-copy { flex-shrink:0; }
+@media (max-width:760px) {
+  .mobile-decision { display:flex; gap:10px; align-items:center; margin:0 0 6px; }
+  .mobile-decision button { min-height:42px; font-size:14px; padding:8px 12px; }
+  .mobile-decision svg { width:16px; }
+  aside:has(.mobile-decision) .suggestion:not(:has(.decision)) footer { display:none; }
+  .library-line:has(.row-copy) time { display:none; }
+  .library-line .library-name b { white-space:normal; overflow-wrap:anywhere; }
+  .gallery .tiles { grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .gallery .find { gap:5px; padding-inline:7px; }
+  .gallery .find input { font-size:16px; }
+  .gallery .catalog { min-height:0; }
+}
+@media (max-height:520px) and (max-width:760px) {
+  .composer-area:has(.mobile-decision) .attached-job,
+  .composer-area:has(.mobile-decision) .composer-hint { display:none; }
+  .composer-area:has(.mobile-decision) textarea { max-height:56px; }
+}
 .chat-continuation button, .clear-gallery { color: var(--green); font-size: 12px; padding: 4px; text-decoration: underline; }
 .job-intro { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; font-size: 14px; }
 .import-steps { flex-shrink: 0; color: var(--muted); gap: 4px; }

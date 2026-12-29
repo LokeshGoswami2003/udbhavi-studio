@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate'
-import { contactItems, linkCaption, normalizeGithubUrl } from '../shared/contact.ts'
+import { contactItems, linkCaption, contactURL } from '../shared/contact.ts'
 import {
   certificateLines,
   entryKeys,
@@ -50,8 +50,9 @@ export function buildDocx(resume: Resume): Blob {
     return `<w:hyperlink r:id="${rId}"><w:r><w:rPr><w:color w:val="165944"/><w:u w:val="single"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr><w:t xml:space="preserve">${xmlEsc(label)}</w:t></w:r></w:hyperlink>`
   }
 
-  const para = (inner: string, opts: { spaceBefore?: number; spaceAfter?: number; borderBottom?: boolean; indentLeft?: number; hanging?: number } = {}) => {
-    const pPr: string[] = []
+  const para = (inner: string, opts: { keepNext?: boolean; spaceBefore?: number; spaceAfter?: number; borderBottom?: boolean; indentLeft?: number; hanging?: number } = {}) => {
+    const pPr: string[] = ['<w:keepLines/>']
+    if (opts.keepNext) pPr.unshift('<w:keepNext/>')
     if (opts.spaceBefore || opts.spaceAfter !== undefined) {
       pPr.push(`<w:spacing w:before="${opts.spaceBefore ?? 0}" w:after="${opts.spaceAfter ?? 60}"/>`)
     }
@@ -66,8 +67,9 @@ export function buildDocx(resume: Resume): Blob {
 
   const heading = (title: string) =>
     para(run(title.toUpperCase(), { bold: true, size: 20, color: '165944' }), {
-      spaceBefore: 160,
-      spaceAfter: 60,
+      keepNext: true,
+      spaceBefore: 110,
+      spaceAfter: 30,
       borderBottom: true,
     })
 
@@ -84,10 +86,10 @@ export function buildDocx(resume: Resume): Blob {
   if (contacts.length) {
     const contactRuns = contacts.flatMap((item, i) => {
       const sep = i ? [run('  |  ', { size: 18, color: '7A8884' })] : []
-      const gh = normalizeGithubUrl(item)
-      const url = /^https?:\/\//i.test(item) ? item : gh || (/^[\w.%+-]+@[\w.-]+\.[a-z]{2,}$/i.test(item) ? 'mailto:' + item : '')
+      const url = contactURL(item)
       if (url) {
-        const label = url.startsWith('mailto:') ? item : linkCaption(url, resume.linkStyle === 'URLs')
+        const label = !url.startsWith('http') ? item : resume.linkStyle === 'URLs'
+          ? url.replace(/^https?:\/\/(?:www\.)?/i, '') : linkCaption(url, true)
         return [...sep, hyperlink(url, label, 18)]
       }
       return [...sep, run(item, { size: 18, color: '3D4B47' })]
@@ -156,9 +158,9 @@ export function buildDocx(resume: Resume): Blob {
       const topRuns: string[] = []
       if (row.title.trim()) topRuns.push(run(row.title.trim(), { bold: true, size: 21 }))
       if (row.dates.trim()) topRuns.push(run((topRuns.length ? '  ·  ' : '') + row.dates.trim(), { size: 19, color: '566662' }))
-      if (topRuns.length) parts.push(para(topRuns.join(''), { spaceBefore: 80, spaceAfter: 20 }))
+      if (topRuns.length) parts.push(para(topRuns.join(''), { spaceBefore: 42, spaceAfter: 10, keepNext: !!(row.subtitle || row.link || row.details) }))
       if (row.subtitle.trim()) {
-        parts.push(para(run(row.subtitle.trim(), { italic: true, size: 19, color: '4A5A56' }), { spaceAfter: 30 }))
+        parts.push(para(run(row.subtitle.trim(), { italic: true, size: 19, color: '4A5A56' }), { spaceAfter: 16, keepNext: !!(row.link || row.details) }))
       }
       const urls = [row.link, ...(row.extraLinks ?? [])].filter((u): u is string => !!u && /^https?:\/\//i.test(u))
       if (urls.length) {
@@ -166,13 +168,13 @@ export function buildDocx(resume: Resume): Blob {
           ...(idx ? [run('  ·  ', { size: 18, color: '7A8884' })] : []),
           hyperlink(u, linkCaption(u, resume.linkStyle === 'URLs'), 18),
         ])
-        parts.push(para(linkRuns.join(''), { spaceAfter: 30 }))
+        parts.push(para(linkRuns.join(''), { spaceAfter: 16, keepNext: !!row.details }))
       }
       const bullets = row.details.split('\n').map(cleanBullet).filter(Boolean)
       for (const b of bullets) {
         parts.push(
           para(run('•  ', { size: 20, color: '4E5D58' }) + run(b, { size: 20 }), {
-            spaceAfter: 36,
+            spaceAfter: 20,
             indentLeft: 260,
             hanging: 180,
           }),
@@ -193,7 +195,7 @@ export function buildDocx(resume: Resume): Blob {
     ${parts.join('\n    ')}
     <w:sectPr>
       ${pageDims}
-      <w:pgMar w:top="720" w:right="792" w:bottom="720" w:left="792" w:header="360" w:footer="360" w:gutter="0"/>
+      <w:pgMar w:top="680" w:right="720" w:bottom="680" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`

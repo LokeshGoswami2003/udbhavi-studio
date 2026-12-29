@@ -16,7 +16,7 @@ export function PaperSkeleton() {
 // actual order, section names and paragraphs so misplaced text is easy to spot.
 export function ReadingView({ resume }: { resume: Resume }) {
   return <article className="reading-view" aria-label="Résumé text">
-    <h3>{resume.name}</h3>
+    <h3>{resume.name.trim() || 'Résumé draft'}</h3>
     <strong>{resume.role}</strong>
     {resume.contact && <p>{resume.contact}</p>}
     {sectionOrder(resume).map(key => {

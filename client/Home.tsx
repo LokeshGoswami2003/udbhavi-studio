@@ -1,3 +1,4 @@
+import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { useRef, useState } from 'react'
 import {
   ArrowRight, BriefcaseBusiness, Check, ChevronRight, CloudUpload, Ellipsis, FileText, LayoutTemplate,
@@ -59,13 +60,15 @@ function Example({ kimi }: { kimi: boolean }) {
 }
 
 export function Welcome({ notes, upload, scratch, sample: explore, login, browse, busy, begin, paste }: StartActions & {
-  begin: (text: string) => void
+  begin: (text: string, job?: string) => void
   paste: (text: string) => void
   sample: () => void
   login: () => void
   browse: () => void
 }) {
   const [message, type] = useState('')
+  const [job, setJob] = useState('')
+  const [attach, setAttach] = useState(false)
   const [goal, setGoal] = useState<string>()
   const input = useRef<HTMLTextAreaElement>(null)
   const help = (role = '') => {
@@ -75,7 +78,16 @@ export function Welcome({ notes, upload, scratch, sample: explore, login, browse
   }
   function proceed() {
     const text = message.trim()
-    if (!text) return help()
+    if (!text) return
+    if (isPostingOnly(text)) {
+      if (text.length > 12000) return
+      setJob(text)
+      setAttach(false)
+      return help()
+    }
+    if (job) return begin(text, attach ? job : undefined)
+    if (goal === undefined && /\b(?:not sure|unsure|don['’]?t know|no idea|where (?:do I|to) start|help me (?:make|write|start|build))\b/i.test(text) &&
+        !/[@\n]|\b(?:worked|built|helped|volunteered|created|made|managed|studied|designed)\b/i.test(text)) return help()
     if (/\n\s*(?:(?:professional|work|technical) )?(?:experience|employment|education|skills|projects)\s*:?\s*\n/i.test(text))
       return paste(text)
     if (goal === undefined && (text.split(/\s+/).length < 9 && !/[@\n]|\b(?:worked|built|helped|volunteered|created|made|managed|studied|designed)\b/i.test(text))) {
@@ -95,12 +107,12 @@ export function Welcome({ notes, upload, scratch, sample: explore, login, browse
         <div className="landing-copy">
           <h1>Let’s build your résumé.</h1>
           {notes ? <>
-            <p aria-live="polite">{goal === undefined
+            <p aria-live="polite">{job ? 'What’s one thing you’ve done that relates to this job? Work, class or volunteering all count.' : goal === undefined
               ? 'What are you applying for? Paste your experience or attach a résumé.'
               : 'What’s one thing you’ve done at work, in class or as a volunteer? A sentence is enough.'}</p>
             <div className="first-message">
-              {goal !== undefined && <button className="goal-back" onClick={() => { type([goal, message].filter(Boolean).join('\n')); setGoal(undefined) }}>
-                <span>{goal || 'Still exploring'}</span><X size={14} />
+              {goal !== undefined && <button className="goal-back" onClick={() => { type(message || job || goal); setGoal(undefined); setJob(''); setAttach(false) }}>
+                <span>{job ? jobTitle(job) : goal || 'Still exploring'}</span><X size={14} />
               </button>}
               <textarea ref={input} aria-label="Your experience or goal" rows={3} maxLength={24000 - (goal?.length ?? 0) - 1}
                 disabled={busy} placeholder={goal === undefined ? 'I’m looking for my first job…' : 'I helped…'}
@@ -116,6 +128,8 @@ export function Welcome({ notes, upload, scratch, sample: explore, login, browse
                 <button className="primary" aria-label="Continue with my notes" onClick={proceed} disabled={busy || !message.trim()}><ArrowRight /></button>
               </div>
             </div>
+            {isPostingOnly(message) && message.length > 12000 && <small role="alert">Shorten the job posting to 12,000 characters to continue.</small>}
+            {job && <label className="image-choice"><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} />Attach this job to my saved chat so Kimi can compare it with my experience.</label>}
             {goal === undefined && <button className="quiet first-help" disabled={busy} onClick={() => help(message.trim())}>Help me get started</button>}
           </> : <>
           <p>Bring a draft or start with a few questions. See your changes on the page as you go.</p>
@@ -174,13 +188,14 @@ function MiniPage({ project }: { project: ProjectSummary }) {
   </span>
 }
 
-export function ProjectList({ projects, open, current, busy, manage, review, compact = false }: {
+export function ProjectList({ projects, open, current, busy, manage, review, jobCopy, compact = false }: {
   projects: ProjectSummary[]
   open: (id: string) => void
   current?: string
   manage?: (id: string) => void
   review?: (id: string) => void
   busy: boolean
+  jobCopy?: (id: string) => void
   compact?: boolean
 }) {
   const [query, search] = useState('')
@@ -246,15 +261,16 @@ export function ProjectList({ projects, open, current, busy, manage, review, com
     }}>
       {matches.map(p => <div className="library-line" key={p.id}><button
         className="library-row"
-        aria-label={p.title}
+        aria-labelledby={'resume-title-' + p.id}
+        aria-describedby={'resume-detail-' + p.id}
         aria-current={current === p.id ? 'true' : undefined}
         disabled={busy}
         onClick={() => open(p.id)}
       >
         {compact ? <span className="doc-symbol"><FileText /></span> :
           <MiniPage key={p.id + ':' + p.version} project={p} />}
-        <span className="library-name"><b>{p.title}</b>
-          <small>{p.jobCopy && <span className="job-label">Job copy</span>}{p.sample && p.version === 1 ? 'Sample résumé' : p.role && p.role !== p.title ? p.role : p.version === 1 ? 'First draft' : 'Saved résumé'}</small>
+        <span className="library-name"><b id={'resume-title-' + p.id}>{p.title}</b>
+          <small id={'resume-detail-' + p.id}>{p.jobCopy && <span className="job-label">Job copy</span>}{p.sample && p.version === 1 ? 'Sample résumé' : p.role && p.role !== p.title ? p.role : p.version === 1 ? 'First draft' : 'Saved résumé'}</small>
         </span>
         {!compact && p.chats !== undefined && <span className="library-chats">{p.chats} {p.chats === 1 ? 'chat' : 'chats'}</span>}
         {p.updated && <time dateTime={new Date(p.updated).toISOString()}>{when(p.updated)}</time>}
@@ -263,6 +279,7 @@ export function ProjectList({ projects, open, current, busy, manage, review, com
       {review && p.reviewThread && !(p.sample && p.version === 1) &&
         <button className="review-link" aria-label={'Review suggestion for ' + p.title} disabled={busy}
           onClick={() => review(p.id)}>Review</button>}
+      {jobCopy && !p.sample && <button className="icon row-copy" disabled={busy} aria-label={'Make a job copy of ' + p.title} title={'Make a job copy of ' + p.title} onClick={() => jobCopy(p.id)}><BriefcaseBusiness /></button>}
       {manage && <button className="icon row-options" disabled={busy} aria-label={'Manage ' + p.title} title="Manage résumé" onClick={()=>manage(p.id)}><Ellipsis /></button>}
       </div>)}
       {!matches.length && <div className="no-results" role="status"><Search />No résumés match your search.<button className="quiet" onClick={clearSearch}>Clear search</button></div>}
@@ -277,7 +294,7 @@ export function Dashboard({ session, current, account, open, scratch, upload, no
   open: (id: string) => void
   manage: (id: string) => void
   review: (id: string) => void
-  jobCopy?: () => void
+  jobCopy?: (id: string) => void
 }) {
   const example = !!current.sample && current.version === 1
   const awaitingReview = !example && current.reviewThread
@@ -310,12 +327,12 @@ export function Dashboard({ session, current, account, open, scratch, upload, no
         <div className="library-actions">
           <h2>{first ? 'Get started' : 'Quick actions'}</h2>
           {notes && <button onClick={notes} disabled={busy}><NotebookPen />Start from rough notes<ChevronRight /></button>}
-          {jobCopy && !example && <button onClick={jobCopy} disabled={busy}><BriefcaseBusiness />Make a copy for a job<ChevronRight /></button>}
+          {jobCopy && !example && <button onClick={() => jobCopy(current.id)} disabled={busy}><BriefcaseBusiness />Make a copy for a job<ChevronRight /></button>}
           {first ? <button onClick={scratch} disabled={busy}><MessageCircle />Start from scratch<ChevronRight /></button>
             : <button onClick={()=>manage(current.id)} disabled={busy}><Ellipsis />Manage this résumé<ChevronRight /></button>}
         </div>
       </div>
-      {!first && <ProjectList projects={session.projects} open={open} busy={busy} manage={manage} review={review}/>}
+      {!first && <ProjectList projects={session.projects} open={open} busy={busy} manage={manage} review={review} jobCopy={jobCopy}/>}
       {first && <p className="empty-library">Your first résumé will appear here. Start a new résumé or drop a file anywhere on this page.</p>}
       {!session.account && <p className="guest-copy">You can access your work in this browser for seven days. <button onClick={account}>Save it to an account</button></p>}
     </div>

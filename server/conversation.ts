@@ -81,11 +81,25 @@ export function splitPosting(text: string) {
 // Decide the destination before asking for prose. Only the applicant can
 // authorize a copy. Never interpret a job ad or quoted PDF as a command.
 function asksForCopy(text: string) {
-  return /\b(?:(?:make|create|start|work on|save|use|edit|tailor|in|on|as|for|to) (?:me )?(?:a |another |the |this )?(?:(?:separate|new|job[- ]specific|tailored|different) )*(?:copy|duplicate)|(?:new|separate|another|different) version|duplicate (?:it|this|my|the)|copy (?:my |the |this )?(?:résumé|resume|cv))\b/i.test(text)
+  // “A version of my summary” changes wording. “My summary in a separate
+  // file” creates a document. A reference to this copy is never an order.
+  const instruction = text.replace(/\b(?:a |the )?(?:new|second|different|another|alternative|separate) (?:version|copy) of (?:my |the |this )?(?:summary|skills|intro|headline|paragraph|text|bullet|wording|line)\b/gi, '')
+  return /\b(?:(?:make|create|start|save|give me|work on|in|as|to) (?:me )?(?:a |an |another )?(?:(?:separate|new|job[- ]specific|tailored|different|second) )*(?:copy|duplicate)|(?:new|separate|another|different|second|job[- ]specific|tailored) (?:version|file|document|copy|r[eé]sum[eé]|cv)|duplicate (?:it|this|my|the)|copy (?:my |the |this )?(?:résumé|resume|cv))\b/i.test(instruction)
 }
 
 export function protectOriginal(text: string) {
-  return /\b(?:(?:leave|keep|preserve|protect|without (?:changing|editing|touching)|don['’]?t (?:change|edit|touch|overwrite)|do not (?:change|edit|touch|overwrite)) (?:my |the |this )?(?:original|master|base|main)|(?:original|master|base) (?:résumé |resume |cv )?(?:unchanged|intact|untouched|as is))\b/i.test(text)
+  return /\b(?:(?:leave|keep|preserve|protect|without (?:changing|editing|touching)|don['’]?t (?:change|edit|touch|overwrite)|do not (?:change|edit|touch|overwrite)) (?:my |the |this )?(?:original|master|base|main|current|one|document|file|version|r[eé]sum[eé]|cv|copy)|(?:original|master|base|this one) (?:résumé |resume |cv )?(?:unchanged|intact|untouched|as is))\b/i.test(text.split('\nSelected PDF text:')[0])
+}
+
+export function clarifyDestination(text: string, history: Message[]) {
+  const intro = postingParts(text)?.intro ?? text.split('\nSelected PDF text:')[0]
+  if (resetsChat(intro) || forgetsJob(intro) || adviceOnly(intro)) return false
+  if (/\b(?:in place|(?:edit|change|use|update) (?:this (?:one|file|copy|version|document)|(?:the |my )?original))\b/i.test(intro) && !protectOriginal(intro)) return false
+  if (/\b(?:make|create|start|save|give me) (?:me )?(?:a |another )?(?:new |separate |job-specific )?(?:copy|version|file|document)\b/i.test(intro) && !/\b(?:don['’]?t|do not|without)\b.{0,20}\bcopy\b/i.test(intro)) return false
+  if (/\b(?:the|my|that|your) (?:other|second|first|previous|existing|last|third|job[- ]specific|tailored) (?:one|copy|version|file|document|r[eé]sum[eé]|cv)\b(?! of (?:my |the )?(?:summary|skills|bullet))|\b(?:my|the|that) (?!new |separate |original |current |summary |skills |experience )[\w-]+(?: [\w-]+){0,3} (?:copy|version|file|r[eé]sum[eé])(?: only|[.!?,]|$)/i.test(intro)) return true
+  if (asksForCopy(intro) && !/\b(?:don['’]?t|do not|without)\b.{0,20}\bcopy\b/i.test(intro)) return false
+  if (history.at(-1)?.chooseDestination && /^(?:yes|yep|yeah|ok(?:ay)?|sure|go ahead|do it|apply(?: it)?|save(?: it)?|use (?:that|it)|that one|the (?:second|other|first)(?: one)?)[.! ]*$/i.test(intro.trim())) return true
+  return protectOriginal(intro) && !/\b(?:preview|show me|compare|without (?:saving|applying))\b/i.test(intro)
 }
 
 export function copyPlan(text: string, history: Message[], attached?: string) {
@@ -95,7 +109,7 @@ export function copyPlan(text: string, history: Message[], attached?: string) {
   const explicit = asksForCopy(intro)
   if (/\b(?:don['’]?t|do not|no need to|without) (?:make|making|create|creating|use|using|save|saving) (?:a )?(?:new |separate )?copy\b/i.test(intro)) return
   if (intro && adviceOnly(intro)) return
-  if (!explicit && !pasted) return
+  if (!explicit && (!pasted || (attached && pasted.posting === attached))) return
   if (!explicit && /\b(?:in place|this (?:document|version)|edit (?:my |the )?original)\b/i.test(intro)) return
   const prior = sinceReset(history).findLast(m => m.from === 'you' && splitPosting(m.text))
   const inlineJob =
@@ -125,6 +139,7 @@ function trialSection(text: string) {
 
 export function wantsPreview(text: string) {
   const instruction = text.split('\nSelected PDF text:')[0]
+  if (/\b(?:compare (?:the )?(?:wording|versions)|(?:two|2|both|another|different|new|second) (?:different |alternative |short )?(?:phrasings|options|versions?|alternatives) (?:of|for) (?:my |the )?(?:summary|skills|intro|bullet|headline))\b/i.test(instruction)) return true
   if (trialSection(instruction) || protectOriginal(instruction) || asksForCopy(instruction)) return true
   return /\b(?:preview|show me (?:the (?:changes|draft|result) )?first|before (?:saving|applying|you (?:save|apply))|(?:do not|don['’]t) (?:apply|save)|let me (?:approve|review)|for (?:my )?(?:review|approval))\b/i.test(
     instruction,

@@ -1,3 +1,4 @@
+import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { keepCorrections } from '../shared/importReview.ts'
 import { ImportReview } from './ImportReview.tsx'
 import { OriginalPdf } from './OriginalPdf.tsx'
@@ -218,6 +219,7 @@ function App() {
   const [reviewFirst, setReviewFirst] = useState(
     () => localStorage.getItem('studio:reviewFirst') === 'on',
   )
+  const [sharedLimit, setSharedLimit] = useState(() => sessionStorage.getItem('studio:limit') === 'shared')
   const [resetAt, setResetAt] = useState(() => Number(sessionStorage.getItem('studio:resetAt')) || 0)
   const limited = resetAt > Date.now()
   const resetLabel = limited ? new Date(resetAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : ''
@@ -228,6 +230,8 @@ function App() {
       return () => clearTimeout(timeout)
     }
     sessionStorage.removeItem('studio:resetAt')
+    sessionStorage.removeItem('studio:limit')
+    setSharedLimit(false)
   }, [resetAt])
   const allowImages = visualReview && session?.visualReview !== false
   useEffect(() => {
@@ -258,6 +262,16 @@ function App() {
       return next
     })
   }
+  const [noteJob, setNoteJob] = useState('')
+  const [welcomeAuth, setWelcomeAuth] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const modalOpener = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (modal || !modalOpener.current || busy) return
+    const target = modalOpener.current
+    modalOpener.current = null
+    if (target.isConnected) target.focus({preventScroll:true})
+  }, [modal, busy])
   const [notes, setNotes] = useState('')
   // Only an explicit choice in this creation flow should constrain Kimi.
   const [designNotes, setDesignNotes] = useState(true)
@@ -305,7 +319,7 @@ function App() {
   useEffect(() => {
     if (error || conflict) setNotice(undefined)
   }, [error, conflict])
-  const [busy, setBusy] = useState(false)
+
   const file = useRef<HTMLInputElement>(null)
   const initial = useRef(false)
   const working = useRef(false)
@@ -355,6 +369,7 @@ function App() {
     compareVersion(undefined)
     setError('')
     afterAuth(undefined)
+    setWelcomeAuth(false)
     setModal(undefined)
   }
   function open(m: Modal) {
@@ -363,6 +378,7 @@ function App() {
       return
     }
     if (m === 'notes') {
+      setNoteJob('')
       setNotes('')
       setNoteSeed(undefined)
       setDesignNotes(true)
@@ -395,7 +411,7 @@ function App() {
     const last = sessionStorage.getItem('studio:chat:' + p.id)
     setThread(p.threads.find((t) => t.id === last)?.id ?? p.threads[0].id)
     setDraft(undefined)
-    setView('chat')
+    setView(session?.bedrock && !session.account && !authThen && !p.threads.some(t => t.messages.length) ? 'edit' : 'chat')
     expand(false)
     if (p.id !== project?.id || screen !== 'editor') ready(null, 0)
     close()
@@ -430,8 +446,11 @@ function App() {
       if (e instanceof DOMException && e.name === 'AbortError') return false
       const message = e instanceof Error ? e.message : ''
       if (e instanceof Error && 'resetAt' in e && typeof e.resetAt === 'number') {
+        const shared = /shared/i.test(message)
+        setSharedLimit(shared)
+        sessionStorage.setItem('studio:limit', shared ? 'shared' : 'personal')
         setResetAt(e.resetAt)
-        setError('Daily AI limit reached. Chat resets ' + new Date(e.resetAt).toLocaleString() + '. You can still edit and download.')
+        setError((shared ? 'Studio’s shared AI capacity is used up for today. Chat resets ' : 'Daily AI limit reached. Chat resets ') + new Date(e.resetAt).toLocaleString() + '. You can still edit and download.')
         return false
       }
       if (message.includes('move your guest projects')) {
@@ -508,6 +527,7 @@ function App() {
       return
     }
     void run(async () => {
+      if (task && document.activeElement instanceof HTMLElement) modalOpener.current = document.activeElement
       setOpening(session?.projects.find(p=>p.id===id)?.title ?? 'résumé')
       try {
         const p = await api<Project>('/projects/' + id)
@@ -627,6 +647,7 @@ function App() {
       }
       const response = chat ? sendChat(path, body, chat) : api<Project>(path, body)
       const updated = await response.catch((error) => {
+        chat?.onFailure?.(!error.status || error.status >= 500 || error.status === 429)
         chat?.signal?.throwIfAborted()
         if (error.status === 409 && /changed|no longer current/i.test(error.message)) setConflict(true)
         if (error.status === 404 && /project not found/i.test(error.message)) {
@@ -640,7 +661,7 @@ function App() {
         if (data.type === 'chat') forgetChatDrafts([threadId])
         setSession(current => current && rememberProject(current, updated))
         choose(updated)
-        notify(updated.jobCopy ? 'Created a copy for this job' : 'Created a separate copy')
+        notify('Created “' + updated.title + '” · version ' + updated.version)
         return
       }
       if (updated.version === project?.version) updated.resume = project.resume
@@ -652,7 +673,8 @@ function App() {
         if (data.type === 'coachingNote') notify('Goal & tone saved')
         if (data.type === 'reverseEdit' && 'direction' in data)
           notify(data.direction === 'undo' ? 'Last edit undone' : 'Edit restored')
-        if (data.type === 'save' || (data.type === 'reply' && 'accept' in data && data.accept)) notify('Changes saved')
+        if (data.type === 'save' || ((data.type === 'reply' || data.type === 'chat') && updated.version !== project?.version))
+          notify('Changes saved to “' + updated.title + '” · version ' + updated.version)
       }
       if ('type' in data && data.type === 'renameThread') return
       if ('type' in data && data.type === 'deleteThread') {
@@ -689,12 +711,16 @@ function App() {
       close()
     })
   async function createProject(name: string, resume?: Resume, guide = false, review?: string, coach = false) {
-      const p = await api<Project>('/projects', { title: name, resume, review, coach })
+      const p = await api<Project>('/projects', { title: name, resume, review, coach, jobDescription: modal === 'import' && importMode === 'draft' && noteJob ? noteJob : undefined })
       setSession(current => current && rememberProject(current, p))
       choose(p)
       setGuiding(guide && questions(p.resume).length > 0)
-      if (coach && session?.bedrock) startWalkthrough({ thread: p.threads[0].id })
+      if (coach && session?.bedrock) {
+        setView('chat')
+        startWalkthrough({ thread: p.threads[0].id })
+      }
       if (modal === 'import') {
+        if (session?.bedrock && !session.account) setView('edit')
         if (ai && draftAnswer.trim()) startWalkthrough({ thread: p.threads[0].id, message: draftAnswer.trim() })
         if (!session?.account && session?.bedrock && phone) displayPreview(true)
       }
@@ -758,6 +784,13 @@ function App() {
       setEditReview(true)
       return
     }
+    if (mode === 'draft' && isPostingOnly(notes)) {
+      if (notes.length > 12000) return setError('Shorten the posting to 12,000 characters.')
+      setNoteJob(notes)
+      setNotes('')
+      setError('What’s one task you’ve done that relates to this job?')
+      return
+    }
     if (!session?.account) {
       afterAuth(mode === 'import' ? 'import' : 'notes')
       setModal('login')
@@ -809,7 +842,7 @@ function App() {
           setLinks([])
           setSource(notes)
           setDesignImport(false)
-          setTitle((result.resume.role || result.resume.name || 'My résumé').slice(0, 72))
+          setTitle(noteJob ? jobTitle(noteJob) : (result.resume.role || result.resume.name || 'My résumé').slice(0, 72))
         }
         setModal('import')
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -852,6 +885,7 @@ function App() {
       : 'Export PDF'
   async function signedOut() {
     setResetAt(0)
+    setNoteJob('')
     clearAttempts()
     setChatSetup(undefined)
     setDraftAnswer('')
@@ -1075,6 +1109,7 @@ function App() {
         })}>
         <FileDown /> Download as Word
       </button>
+      <small>Page counts refer to the PDF. Word may reflow text depending on your fonts and printer settings.</small>
       <button className="item" onClick={() => {
         download(new Blob([JSON.stringify(project.resume, null, 2)], { type: 'application/json' }), fileName.replace(/ - (?:Draft|Revised)$/, ' - Resume') + '.json')
         close()
@@ -1176,10 +1211,13 @@ function App() {
       {welcome ? (
         <Welcome
           busy={busy}
-          begin={text => {
+          begin={(text, job) => {
+            setNoteJob(job ?? '')
+            setNoteSeed(undefined)
             setNotes(text)
-            if (session.account) open('notes')
+            if (session.account) setModal('notes')
             else {
+              setWelcomeAuth(true)
               afterAuth('notes')
               setModal('login')
             }
@@ -1198,7 +1236,7 @@ function App() {
           current={current}
           review={id => visit(id, true, 'review')}
           manage={id => visit(id, false, 'manage')}
-          jobCopy={ai ? () => visit(current.id, false, 'jobCopy') : undefined}
+          jobCopy={ai ? id => visit(id, false, 'jobCopy') : undefined}
           account={() => open('account')}
           open={id => visit(id)}
           scratch={() => open('create')}
@@ -1208,6 +1246,7 @@ function App() {
         />
       ) : project && thread && r && (
         <>
+          <h1 className="visually-hidden">{project.title} · Résumé editor</h1>
           <header>
             <button className="brand home-link" aria-label="All résumés" title="All résumés" disabled={busy} onClick={() => visit()}>
               <Mark size={32} />
@@ -1418,6 +1457,7 @@ function App() {
                   manageChats={project.threads.length >= maxThreads ? () => open('threads') : undefined}
                   checkPDF={() => open('ats')}
                   limited={limited}
+                  sharedLimit={sharedLimit}
                   resetLabel={resetLabel}
                   editManually={() => setView('edit')}
                   download={() => open('export')}
@@ -1428,6 +1468,7 @@ function App() {
                   editTarget={() => open('target')}
                   editPreferences={() => open('coachingNote')}
                   thread={thread}
+                  projectTitle={project.title}
                   resume={r}
                   sampleKimi={!!session.bedrock && !!current.sample}
                   originalLink={project.originalId && session.projects.some(p => p.id === project.originalId) ? () => visit(project.originalId) : undefined}
@@ -1468,7 +1509,7 @@ function App() {
             </aside>
             <Splitter />
             <div className="mobile back">
-              <button onClick={() => displayPreview(false)}><ArrowLeft />Editor</button>
+              <button onClick={() => { if (session.bedrock && !account) setView('edit'); displayPreview(false) }}><ArrowLeft />Editor</button>
               <button onClick={() => open('read')}>Text view</button>
               {!dirty && !reviewing && <button onClick={() => {
                 setView('edit')
@@ -1548,7 +1589,7 @@ function App() {
           focusSearch={modal === 'projects'}
           wide={['import', 'templates', 'browse', 'spacing'].includes(modal)}
           close={
-            authThen && (modal === 'signup' || modal === 'login')
+            authThen && !welcomeAuth && (modal === 'signup' || modal === 'login')
               ? () => {
                   setModal(authThen)
                   afterAuth(undefined)
@@ -1593,6 +1634,7 @@ function App() {
           )}
           {modal === 'notes' && (
             <>
+              {noteJob && <div className="job-note">Job for the saved chat · {jobTitle(noteJob)} <button className="quiet" onClick={() => setNoteJob('')}>Remove job</button></div>}
               <p>Tell Kimi about your work, a project or the job you want. A few rough notes are enough.</p>
               <label>
                 Background and goals
@@ -2406,6 +2448,7 @@ function Formatting({
 }) {
   const [draft, setDraft] = useState(resume)
   const [mobilePage, showPage] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
   const order = sectionOrder(draft)
   const options = {
     paperSize: ['A4', 'Letter'],
@@ -2476,7 +2519,9 @@ function Formatting({
                 </select>
               </label>
             )}
-            {(Object.keys(options) as (keyof typeof options)[]).map((key) => (
+            {(Object.keys(options) as (keyof typeof options)[]).filter(key =>
+              advanced || !['bodySize', 'lineSpacing', 'sectionGap', 'margins'].includes(key)
+            ).map((key) => (
               <label key={key}>
                 {labels[key]}
                 <select
@@ -2520,6 +2565,9 @@ function Formatting({
               </label>
             ))}
           </div>
+          <button type="button" className="quiet" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+            {advanced ? 'Hide size and spacing' : 'Adjust text size, spacing and margins'}
+          </button>
           <b>Headings and section order</b>
           <small>Empty sections stay hidden in the PDF.</small>
           {order.map((block, i) => (

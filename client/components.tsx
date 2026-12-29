@@ -239,6 +239,11 @@ export function PasswordField({ signup, confirm = false }: { signup: boolean; co
 }
 
 export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: (r: Resume) => void }) {
+  const languageSection = customKeys.find(k => r[k] && /^(?:spoken )?languages?$/i.test(sectionName(r, k)))
+  const languageKey = languageSection ?? customKeys.find(k => !r[k])
+  const [advancedLanguages, setAdvancedLanguages] = useState(false)
+  const simpleLanguages = languageKey && !advancedLanguages && (!languageSection ||
+    (r[languageSection]!.length <= 1 && r[languageSection]!.every(e => !e.subtitle && !e.dates && !e.details && !e.link && !e.extraLinks?.length)))
   const prefix = useId()
   const validation = schema.safeParse(r)
   const issue = !validation.success ? fieldIssue(r, validation.error.issues[0]) : undefined
@@ -290,7 +295,7 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
       {field('role')}
       {field('contact')}
       {field('summary')}
-      {entryKeys(r).map((key) => {
+      {entryKeys(r).filter(key => !simpleLanguages || key !== languageKey).map((key) => {
         const entries = r[key]!
 
         function change(rows: Entry[]) {
@@ -506,6 +511,27 @@ export function ResumeFields({ value: r, onChange }: { value: Resume; onChange: 
         </button>
       )}
       {field('skills')}
+      {simpleLanguages && languageKey && <>
+        <label>Spoken languages
+          <input aria-label="Spoken languages" placeholder="Hindi, English" maxLength={240}
+            {...identify(languageKey + '.0.title')} value={r[languageKey]?.[0]?.title ?? ''}
+            onChange={e => {
+              const value = e.target.value
+              const next = structuredClone(r)
+              if (!value) {
+                delete next[languageKey]
+                delete next.titles?.[languageKey]
+                next.order = next.order?.filter(k => k !== languageKey)
+              } else {
+                next.titles = {...next.titles, [languageKey]: r.titles?.[languageKey] || 'Languages'}
+                next[languageKey] = [{...emptyEntry(), title:value}]
+              }
+              onChange(next)
+            }} />
+          {explain(languageKey + '.0.title')}
+        </label>
+        {languageSection && <button type="button" className="quiet" onClick={() => setAdvancedLanguages(true)}>Edit languages as separate entries</button>}
+      </>}
       {field('credentials')}
       {(!!r.credentials?.trim() || !!r.credentialLinks?.length) && (
         <details className="certificate-links">
@@ -739,6 +765,8 @@ type ChatProps = {
   manageChats?: () => void
   checkPDF: () => void
   limited: boolean
+  sharedLimit: boolean
+  projectTitle: string
   resetLabel: string
   editManually: () => void
   download: () => void
@@ -777,6 +805,8 @@ export function Chat({
   manageChats,
   checkPDF,
   limited,
+  sharedLimit,
+  projectTitle,
   resetLabel,
   editManually,
   download,
@@ -878,14 +908,14 @@ export function Chat({
       const last = log.current.lastElementChild as HTMLElement | null
       const height = log.current.clientHeight
       log.current.scrollTop =
-        !pending && last && last.offsetHeight > height
+        !pending && !reviewing && last && last.offsetHeight > height
           ? log.current.scrollTop +
             last.getBoundingClientRect().top -
             log.current.getBoundingClientRect().top -
             12
           : log.current.scrollHeight
     }
-  }, [thread.messages.length, pending, thread.messages.at(-1)?.status])
+  }, [thread.messages.length, pending, reviewing, thread.messages.at(-1)?.status])
   useEffect(() => {
     const el = log.current
     if (!streamText || !el || readingEarlier.current) return
@@ -993,7 +1023,7 @@ export function Chat({
     }
     // Bind typed decisions to the same visible proposal and version as the buttons.
     const accept = reviewing && !retry && !selection && text === draft ? reviewDecision(text) : undefined
-    if (ai && reviewing && !selection && text === draft && /^(?:yes|no|yep|ok(?:ay)?|sure|looks good|sounds good)[.! ]*$/i.test(text.trim())) {
+    if (ai && reviewing && pendingIndex === thread.messages.length - 1 && !selection && text === draft && /^(?:yes|no|yep|ok(?:ay)?|sure|looks good|sounds good)[.! ]*$/i.test(text.trim())) {
       noteHistory('Do you mean the preview? Say “apply it” to save it or “keep the original” to discard it.')
       showPending()
       return
@@ -1043,6 +1073,7 @@ export function Chat({
       },
       ai
         ? {
+            onFailure: retryable => { if (lastAttempt.current) lastAttempt.current.retryable = retryable },
             progress: setStage,
             onDelta: (delta) => setStreamText((prev) => prev + delta),
             onResetStream: () => setStreamText(''),
@@ -1157,9 +1188,11 @@ export function Chat({
                 <>
                   <strong>
                     <Mark size={20} />
-                    {m.provider === 'kimi' || (sampleKimi && m.text === demoEdit.text) ? 'Kimi' : 'Udbhavi'}
+                    {m.provider === 'kimi' || (sampleKimi && m.text === demoEdit.text) ? 'Kimi' : 'Studio'}
                   </strong>
                   <p>{m.text}</p>
+                  {m.change && m.base && !m.status && <small className="change-destination">Preview for {projectTitle} · version {m.base}</small>}
+                  {m.status === 'applied' && m.base && <small className="change-destination">Saved to {m.savedTitle || projectTitle} · version {m.reappliedAt ?? m.base + 1}</small>}
                   {m.jobEvidence && (
                     <details className="fit-review">
                       <summary>How your experience matches ({m.jobEvidence.length})</summary>
@@ -1238,6 +1271,10 @@ export function Chat({
         )}
       </div>
       <div className="composer-area">
+        {ai && reviewing && !pending && <div className="mobile-decision">
+          <button className="primary" disabled={busy} onClick={() => action({ type:'reply', index:pendingIndex, accept:true, ...threadRef })}><Check />Apply change</button>
+          <button className="quiet" disabled={busy} onClick={() => action({ type:'reply', index:pendingIndex, accept:false, ...threadRef })}>Discard</button>
+        </div>}
         {historyNote && (
           <p className="history-note" role="status">
             {historyNote}
@@ -1324,10 +1361,11 @@ export function Chat({
                 <button
                   disabled={busy || reviewing}
                   aria-label="Edit job description"
+                  aria-description={thread.jobDescription.split('\n', 1)[0]}
                   onClick={editTarget}
                 >
                   <BriefcaseBusiness />
-                  <span>{thread.jobDescription.split('\n', 1)[0]}</span>
+                  <span aria-hidden="true">{thread.jobDescription.split('\n', 1)[0]}</span>
                 </button>
               </div>
             )}
@@ -1342,8 +1380,8 @@ export function Chat({
                 editField(recovery.path, blockedText)
               }}>Edit this line manually</button>
             )}
-            {limited && <div className="quota-note"><small>AI resets {resetLabel}.</small><button className="quiet" disabled={busy} onClick={editManually}>Edit résumé</button><button className="quiet" disabled={busy || !ready} onClick={download}>Download</button></div>}
-            {failed && !limited && (
+            {limited && <div className="quota-note"><small>{sharedLimit ? 'Studio’s shared capacity resets' : 'AI resets'} {resetLabel}.</small><button className="quiet" disabled={busy} onClick={editManually}>Edit résumé</button><button className="quiet" disabled={busy || !ready} onClick={download}>Download</button></div>}
+            {failed && lastAttempt.current?.retryable !== false && !limited && (
               <button
                 className="quiet"
                 disabled={busy || staleSelection}

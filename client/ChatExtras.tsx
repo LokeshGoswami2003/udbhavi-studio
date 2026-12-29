@@ -1,3 +1,4 @@
+import { jobTitle } from '../shared/job.ts'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   BriefcaseBusiness,
@@ -294,13 +295,7 @@ export function JobDescription({
   const [text, setText] = useState(copyOnly ? '' : thread.jobDescription ?? '')
   const [copy, setCopy] = useState(copyOnly || !thread.jobDescription)
   const [title, setTitle] = useState<string>()
-  const heading = text
-    .trim()
-    .split('\n', 1)[0]
-    .replace(/^(?:job title|position|role):\s*/i, '')
-    .trim()
-  const suffix = heading && heading.length <= 48 && !/[.!?]$/.test(heading) ? heading : 'Job'
-  const name = title ?? projectTitle.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
+  const name = title ?? (text.trim() ? jobTitle(text) : projectTitle.slice(0, 66) + ' · Job')
   const remaining = 12000 - text.length
   return (
     <>

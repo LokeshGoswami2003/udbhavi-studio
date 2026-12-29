@@ -398,6 +398,75 @@ test('natural chat copy request with inline role returns valid JSON project when
   assert.equal(payload.originalId, base.id)
   assert.ok(payload.resume?.role !== undefined, 'Expected direct Project object, not wrapped { project }')
   assert.match(payload.threads[0].jobDescription, /Northstar Cloud/)
-  assert.match(payload.title, /Customer Success job at Northstar Cloud/)
+  assert.match(payload.title, /^Northstar Cloud · Customer Success job/)
   assert.equal(store.db.prepare('SELECT count FROM usage').get()?.count ?? 0, 0)
+})
+
+test('copy titles deduplicate cleanly, ambiguous destinations clarify without writing, and shared limits stay distinct', async (t) => {
+  const prevBedrock = process.env.ENABLE_BEDROCK
+  const prevShared = process.env.AI_SHARED_DAILY_CALLS
+  process.env.ENABLE_BEDROCK = 'true'
+  process.env.AI_SHARED_DAILY_CALLS = '1'
+  t.after(() => {
+    if (prevBedrock === undefined) delete process.env.ENABLE_BEDROCK
+    else process.env.ENABLE_BEDROCK = prevBedrock
+    if (prevShared === undefined) delete process.env.AI_SHARED_DAILY_CALLS
+    else process.env.AI_SHARED_DAILY_CALLS = prevShared
+  })
+  const { browser, store } = await studio(t, async () =>
+    JSON.stringify({ text: 'Checked **the supplied rows** for you.', edits: [] }),
+  )
+  const call = browser()
+  await call('/session')
+  await call('/account/signup', { name: 'Dev', email: 'dev@example.org', password: 'correct-horse-battery' })
+  const base: Project = await call('/projects', { title: 'Dev', resume: sample })
+  const copy1 = store.create(store.db.prepare('SELECT id FROM users').get()!.id as string, 'Fern Bank · Payments', sample, { originalId: base.id })
+  const owner = store.db.prepare('SELECT id FROM users').get()!.id as string
+  const copy2 = store.create(owner, 'Fern Bank · Payments', sample, { originalId: base.id })
+  const copy3 = store.create(owner, 'Fern Bank · Payments', sample, { originalId: base.id })
+  assert.equal(copy1.title, 'Fern Bank · Payments')
+  assert.equal(copy2.title, 'Fern Bank (2) · Payments')
+  assert.equal(copy3.title, 'Fern Bank (3) · Payments')
+
+  const clarified: Project = await call('/projects/' + base.id, {
+    type: 'chat',
+    ai: true,
+    direct: true,
+    version: 1,
+    revision: 0,
+    turnId: randomUUID(),
+    thread: base.threads[0].id,
+    allowImages: false,
+    text: 'Looks good, apply it to the second version only.',
+  })
+  assert.equal(clarified.version, 1)
+  assert.equal(clarified.threads[0].messages.at(-1)?.chooseDestination, true)
+  assert.equal(clarified.threads[0].messages.at(-1)?.provider, undefined)
+
+  const ok: Project = await call('/projects/' + base.id, {
+    type: 'chat',
+    ai: true,
+    direct: true,
+    version: 1,
+    revision: clarified.threads[0].revision,
+    turnId: randomUUID(),
+    thread: base.threads[0].id,
+    allowImages: false,
+    text: 'How strong is my summary?',
+  })
+  assert.equal(ok.threads[0].messages.at(-1)?.text, 'Checked your résumé for you.')
+  assert.equal(ok.threads[0].messages.at(-1)?.provider, 'kimi')
+
+  const limited = await call('/projects/' + base.id, {
+    type: 'chat',
+    ai: true,
+    direct: true,
+    version: 1,
+    revision: ok.threads[0].revision,
+    turnId: randomUUID(),
+    thread: base.threads[0].id,
+    allowImages: false,
+    text: 'Any other tips?',
+  }, 429)
+  assert.match(limited.error, /shared daily AI limit/i)
 })

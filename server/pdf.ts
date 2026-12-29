@@ -5,7 +5,7 @@ import { contentQuestion, longestBullet } from '../shared/guide.ts'
 import PDFDocument from 'pdfkit'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { contactItems, normalizeGithubUrl, linkCaption, linkKey } from '../shared/contact.ts'
+import { contactURL, contactItems, normalizeGithubUrl, linkCaption, linkKey } from '../shared/contact.ts'
 import {
   entryKeys,
   maxDocumentPages,
@@ -263,14 +263,6 @@ function drawContactIcon(pdf: PDFKit.PDFDocument, value: string, x: number, y: n
     pdf.circle(12, 12, 10).stroke().ellipse(12, 12, 4, 10).stroke().path('M2 12 H22').stroke()
   else pdf.path('M12 22 Q4 14 4 9 A8 8 0 1 1 20 9 Q20 14 12 22 Z').stroke().circle(12, 9, 2.6).stroke()
   pdf.restore()
-}
-
-function contactURL(text: string) {
-  if (/^\+?[\d (][\d ().-]{6,}$/.test(text)) return 'tel:' + text.replace(/[^\d+]/g, '')
-  if (/^[^\s@]+@[^\s@]+\.[^\s]+$/.test(text)) return 'mailto:' + text
-  if (!/^(?:https?:\/\/|www\.)/i.test(text) && /^(?:asp\.net|[\w.-]+\.(?:js|ts|jsx|tsx|py|mod|java|cs|rb|go|rs))$/i.test(text)) return
-  if (/^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?::\d{1,5})?(?:\/\S*)?$/i.test(text))
-    return /^https?:/i.test(text) ? text : 'https://' + text
 }
 
 // Measure with the actual embedded fonts and PDFKit's own wrapping rules. Each

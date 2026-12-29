@@ -36,6 +36,8 @@ Ask “Check my layout” for feedback, or “Improve the layout and keep all wo
 
 For documents of up to three pages, the server can send temporary masked page images to Bedrock for a résumé review, a layout request, a substantial edit or page placement. The name, contact row and dedicated link labels are masked. Other visible text can still identify you. Say “no images” for one request, open **Chat settings** and turn off **Let Kimi check how the page looks** for this browser, or set `KIMI_VISUAL_REVIEW=false` on the server. Images can increase cost and response time.
 
+Studio allows 10 AI requests per account each UTC day. `AI_SHARED_DAILY_CALLS` caps the provider calls across accounts, including retries and optional reviews. The default is 50. Set a positive integer based on the daily budget and the expected number of active applicants times their typical calls per day. Check the `shared_ai_usage` log at 80% and 100% of capacity. The app shows each reset in the applicant’s local time. Manual edits, pending approvals and downloads remain available.
+
 The optional server setting `AI_UNLIMITED_USER_IDS` takes comma-separated account IDs. These accounts bypass both daily limits while retaining usage records. Per-turn limits, throttling and provider charges still apply. Keep actual IDs out of source control.
 
 For a longer résumé, try “Balance the pages and keep my latest role on page one.” Studio measures whole entries in your template. Kimi can choose among valid breaks, and a section that continues on the next page repeats its heading. Chat identifies the first item on page two. Use **Continue to page 2** to check the result. **Undo** restores wording and pagination together.
