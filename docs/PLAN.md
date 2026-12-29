@@ -1,6 +1,6 @@
 # Udbhavi Studio · Product and engineering plan
 
-**First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original.
+**First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original. For a summary of features, challenges solved, timeline and a demo script, see the [showcase & engineering story](SHOWCASE.md).
 
 ## The product
 

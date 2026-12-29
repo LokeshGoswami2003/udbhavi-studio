@@ -2,7 +2,7 @@
 
 Describe your work to Kimi, watch your résumé update and export the PDF you see. On a computer, use **Chat** or **Edit** next to a live PDF. On a phone, **Preview** opens the same PDF. You can make a separate résumé for each job when attaching a posting.
 
-[Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Deployment runbook](docs/DEPLOYMENT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
+[Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Deployment runbook](docs/DEPLOYMENT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
 ## Building with the coach
 
@@ -125,7 +125,7 @@ The backend uses Vercel AI SDK’s ToolLoopAgent with its Amazon Bedrock provide
 
 If you have no local configuration yet, copy `.env.example` to `.env`. Set `ENABLE_BEDROCK=true` and provide permission through the AWS SDK credential chain. Keep AWS secrets out of the project. The default region is ap-south-1 and profile is in.moonshotai.kimi-k3.1. Verify access with the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html) and your AWS account.
 
-Restart the app, then sign up or sign in via the account icon. Chat uses Kimi automatically on this server. For a first draft, choose **Start from rough notes**. Paste a work history or rough notes. Choose **Write my first draft** and check the details before saving. When importing, **Organize with Kimi** is optional. **Go back to my import** restores the earlier details. Requests can incur AWS charges. In chat, the server sends résumé sections excluding dedicated name, contact and entry-link fields, up to 16 recent chat messages (24,000 characters total), any saved coaching note and job description, page count and the current prompt. These fields can still contain identifying information. Drafting sends the notes as provided. The draft API accepts up to 24,000 characters and 40 supplemental links. The browser importer passes up to 40 supplemental links. Chat can use up to three model attempts, including retries and visual review. Drafting, extraction and the single-bullet tool each use up to two. Review all facts, dates, links and omissions. The server allows ten attempts per account and fifty overall per UTC day. Throttling and unavailable-service responses return the personal allowance. The host limit counts all attempts, including those from deleted accounts. These request limits do not impose a currency cap. Local editing and export remain available.
+Restart the app, then sign up or sign in via the account icon. Chat uses Kimi automatically on this server. For a first draft, choose **Start from rough notes**. Paste a work history or rough notes. Choose **Write my first draft** and check the details before saving. When importing, **Organize with Kimi** is optional. **Go back to my import** restores the earlier details. Requests can incur AWS charges. In chat, the server sends résumé sections excluding dedicated name, contact and entry-link fields, up to 16 recent chat messages (24,000 characters total), any saved coaching note and job description, page count and the current prompt. These fields can still contain identifying information. Drafting sends the notes as provided. The draft API accepts up to 24,000 characters and 40 supplemental links. The browser importer passes up to 40 supplemental links. Chat can use up to three model attempts, including retries and visual review. Drafting, extraction and the single-bullet tool each use up to two. Review all facts, dates, links and omissions. The server allows ten attempts per account and fifty overall per UTC day (configurable via `AI_SHARED_DAILY_CALLS`). Throttling and unavailable-service responses return the personal allowance. The host limit counts all attempts, including those from deleted accounts. These request limits do not impose a currency cap. Local editing and export remain available.
 
 ## Development
 
@@ -136,6 +136,7 @@ Restart the app, then sign up or sign in via the account icon. Chat uses Kimi au
 | `npm test` | Session isolation, stale revisions, quotas, AI response validation and PDF layout |
 | `npm run build` | Production web bundle in dist/ |
 | `npm run test:e2e` | Production build in Chrome on Windows or Chromium elsewhere, disposable in-memory database |
+| `node --env-file-if-exists=.env scripts/smoke-resume.mjs --live` | Opt-in paid Bedrock smoke check (fictional data, max 8 calls) |
 | `node scripts/templates.mjs` | Regenerate the 12 gallery thumbnails with the production PDF renderer |
 | `npm run samples` | Regenerate thumbnails plus PDF, editable JSON and layout measurements in `tmp/template-samples/` |
 | `npm run format` | Prettier over source and tests |
