@@ -779,16 +779,58 @@ test('custom sections survive direct edits, formatting and reload', async ({ pag
   await page.goto('/')
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
   await button('Explore sample').click()
-  await button('Discard').click()
+  // Typing stays available while Discard saves. Hold that request so a fast
+  // Enter reliably exercises the busy composer on both local and CI runs.
+  let releaseDiscard!: () => void
+  const gate = new Promise<void>((resolve) => {
+    releaseDiscard = resolve
+  })
+  const submissions: string[] = []
+  await page.route('**/api/projects/*', async (route) => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      const { type } = request.postDataJSON()
+      if (type === 'reply') await gate
+      if (type === 'chat') submissions.push(request.url())
+    }
+    await route.continue()
+  })
   const input = page.getByLabel('Message', { exact: true })
-  await input.fill('Move experience 3 into a new Board Service section')
+  const message = 'Move experience 3 into a new Board Service section'
+  const send = button('Send message')
+  try {
+    await button('Discard').click()
+    await input.fill(message)
+    await expect(send).toBeDisabled()
+    await input.press('Enter')
+    await expect(page.getByRole('status').filter({ hasText: 'Your message is still here' })).toBeVisible()
+  } finally {
+    releaseDiscard()
+  }
+  await expect(send).toBeEnabled()
+  await expect(input).toHaveValue(message)
+  expect(submissions).toHaveLength(0)
+  const chat = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && response.url() === submissions[0],
+  )
   await input.press('Enter')
-  await expect(page.locator('.paper-area')).toContainText(/Board Service/i)
+  const response = await chat
+  expect(response.ok()).toBeTruthy()
+  await response.finished()
+  await expect(page.getByText('Applied', { exact: true })).toBeVisible()
+  expect(submissions).toHaveLength(1)
+  const saved = await page.request.get(submissions[0])
+  expect(saved.ok()).toBeTruthy()
+  expect((await saved.json()).resume.titles.custom1).toBe('Board Service')
+  // Saving a change and painting its PDF text layer complete independently.
+  const pdf = page.locator('.paper-area')
+  await expect(pdf).toHaveAttribute('aria-busy', 'false', { timeout: 15000 })
+  await expect(pdf).toContainText(/Board Service/i)
   await page.getByTitle('Résumé formatting').click()
   await page.getByLabel('Heading for custom1').fill('Board Leadership')
   await button('Move Board Leadership up').click()
   await button('Save formatting').click()
-  await expect(page.locator('.paper-area')).toContainText(/Board Leadership/i)
+  await expect(pdf).toContainText(/Board Leadership/i, { timeout: 15000 })
   await page.reload()
   await button('Edit').click()
   await expect(page.getByLabel('Section heading', { exact: true })).toHaveValue('Board Leadership')

@@ -1470,6 +1470,10 @@ export function Chat({
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing &&
                       (!matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
                     e.preventDefault()
+                    if (busy && draft.trim()) {
+                      noteHistory('Your message is still here. Press Enter again when Send is ready.')
+                      return
+                    }
                     void send()
                   }
                 }}
