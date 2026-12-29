@@ -1,8 +1,8 @@
-# Release runbook
+# Legacy single-host release runbook
 
-**Scope** — This describes the existing SQLite pilot tooling. For hosted applicant data use the proposed [AWS deployment plan](AWS-ROLLOUT.md), [PostgreSQL migration](POSTGRES.md) and [release checklist](RELEASE-CHECKLIST.md). These changes are pending. Do not use the SQLite procedure as a production migration.
+> **Archived deployment path.** The manual EC2 workflow and the commands below describe a SQLite pilot. Do not use them to deploy the public beta. The existing local backup instructions still apply to local SQLite files.
 
-The GitHub repository is public. Deploying a running service is a separate, manual step. These files prepare a single-host pilot in ap-south-1. They do not provision a server, purchase a domain or grant AWS permissions.
+For the hosted release, follow the [launch order](ROLLOUT.md), [Lambda delivery and rollback plan](AWS-ROLLOUT.md#deployment-and-rollback), [Neon recovery procedure](POSTGRES.md#backup-and-recovery-drill) and [release checklist](RELEASE-CHECKLIST.md). These are plans. The serverless workflow is pending.
 
 See [credential boundaries](ACCESS.md) for the runtime role example, the separation between deployment and model access, and local setup.
 

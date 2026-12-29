@@ -1,75 +1,93 @@
-# AWS deployment, credentials and GitHub Actions
+# Serverless architecture and delivery
 
-[Launch plan](ROLLOUT.md) · Proposed hosted architecture · 29 December 2026
+[Launch plan](ROLLOUT.md) · 30 December 2026 · Proposed implementation
 
-**Reuse the existing single-host release path for the pilot.** Move all durable applicant state to [private RDS PostgreSQL](POSTGRES.md). Deploy one tested Linux artifact through staging and production. Keep secrets out of the artifact, the repository, the browser and GitHub Actions. The current [SQLite runbook](DEPLOYMENT.md) documents the baseline. The changes below have not been deployed.
+AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) still installs the SQLite application on EC2. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
 ## Target architecture
 
 ~~~text
-Applicant browser ── HTTPS ── Caddy on EC2 ── loopback ── Express + React + PDF worker
-     │                                                         │
-     └── provider login and return to Studio                   ├── private RDS PostgreSQL over TLS
-                                                               ├── Secrets Manager via instance role
-                                                               ├── SES for email codes
-                                                               └── optional Bedrock India profile
+Browser → HTTPS → CloudFront (one Studio origin)
+                    ├─ Website assets → private S3 bucket
+                    └─ /api/* → Regional API Gateway REST API
+                                  ├─ App Lambda → Neon, identity providers, SES, Bedrock
+                                  └─ Preview Lambda → session check, in-memory PDF → browser
 
-GitHub Actions ── OIDC ── publish role ── versioned private S3 release
-               └─ OIDC ── environment deploy role ── restricted SSM activation
-                                                     └── EC2 verifies exact release
-Separate migration runner ── database migration role ── private RDS
+EventBridge Scheduler → Cleanup Lambda → Neon
+GitHub Actions → OIDC → verified web assets, functions and infrastructure
 ~~~
 
-### Provision once per environment
+Keep one codebase and share validation, authorization, rendering and storage logic. The proposed functions are deployment boundaries. Test these memory settings before choosing production values.
 
-1. Choose a budget owner, operator, incident backup and domain. Protect AWS root, GitHub, registrar, DNS and provider accounts with MFA and secured recovery methods. Prefer separate staging and production AWS accounts. At minimum isolate networks, databases, IAM policies, encryption keys, secret namespaces, public origins, SES settings, OAuth apps and GitHub environments. Never populate staging with production snapshots.
-2. Add reviewed CloudFormation templates under `infra/aws/` for network, database, IAM, release bucket, instance bootstrap, alarms and budgets. Use separate stacks and change sets. Protect persistent resources from accidental replacement or stack deletion. Review replacement and cost before applying. Keep bootstrap and IAM changes out of the application deploy role. Track drift and test rebuilding staging.
-3. Start in Mumbai, `ap-south-1`. Give the pilot host a stable public address and DNS record, encrypted EBS and [IMDSv2 required](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html). Allow inbound 443 and only necessary HTTP redirect or certificate validation on 80. No public SSH, 3030 or database ingress. Use [Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html) with audited operator access. A public web host and private DB avoid a mandatory NAT gateway for this shape. Review outbound access for SSM, S3, updates, secrets, SES, OAuth and Bedrock.
-4. Keep [Caddy](../infra/Caddyfile.example) as the sole TLS proxy. Require the exact host, canonical `PUBLIC_ORIGIN` and HTTP-to-HTTPS redirect. Sanitize forwarded headers and keep [loopback trust](../server/app.ts#L140). Keep [Node on 127.0.0.1](../server/index.ts#L22). Verify secure cookies, CSP, OCR worker, HSTS, no request-body or callback-query logging, stream flushing, client disconnect and certificate renewal. Set process memory limits and disable core dumps and persistent request spooling. Store only code, operating system state, TLS material and sanitized operational logs on disk.
-5. Gate the private pilot **before** guest creation, preview and import. Use a server-validated, revocable invitation bound to the browser and approved account. Limit public routes to the landing page, required policy pages, provider callbacks, static assets and minimal health response. Keep sign-in, invite redemption and OTP issuance rate-limited. Verify an uninvited visitor cannot create a workspace or spend money. Provide an approved staging probe path without bypassing data controls.
-6. Provision the database and backup policies from [the storage plan](POSTGRES.md#target-configuration). Enable CloudTrail for management activity, route sanitized operating events to restricted regional log groups and alert an actual contact. Configure domain sending, SES access and each [OAuth registration](AUTHENTICATION.md#registration-checklist). Keep `ENABLE_BEDROCK=false`, `KIMI_VISUAL_REVIEW=false` and the unlimited-user list empty.
+| Function | Starting memory | Responsibilities |
+| --- | ---: | --- |
+| `udbhavi-api` | 1,024 MB | Adapt Express, preserve session cookies, handle account and project routes, stream chat and export. Keep model-side layout checks working even when preview has a separate handler. |
+| `udbhavi-render` | 2,048 MB | Route `POST /api/preview` here before the general API route. Authenticate, enforce limits, render in memory and return PDF bytes with the existing layout header. Test binary handling, fonts and large headers. |
+| `udbhavi-cleanup` | 256 MB | Run bounded, idempotent expiry batches with a shared lock and retry alarm. Replace the [minute timer](../server/index.ts#L14). Select a schedule compatible with retention and database sleep. |
+
+### Region and connectivity
+
+Singapore is proposed for the API, Lambda and Neon to reduce latency on each database round trip. [Neon lists Singapore](https://neon.com/docs/introduction/regions) and currently omits Mumbai. Confirm the region before creating the project. Review [cross-border data processing](PRIVACY.md#hosted-data-locations) and test from India. Use the pooled Neon endpoint with verified TLS from Lambda outside a customer VPC. This uses a publicly reachable endpoint. Private connectivity would require a different design and cost review.
+
+Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) currently derives its endpoint from `AWS_REGION`. Add an independent Bedrock client region set to `ap-south-1` before running in Singapore. Leave the Lambda runtime region intact. Verify the SES sender and production access in its chosen region separately.
+
+### Request and failure behavior
+
+1. **First visit.** Restrict S3 reads to CloudFront through origin access control. Cache immutable assets. Serve the app shell only for website routes. Defer guest creation until deliberate use. Never rewrite API errors to the app shell.
+2. **Personal requests.** Disable caching for all API paths, including callbacks, exports and previews. Forward required cookies, query parameters, request methods and headers including `Origin` and `Accept`. Preserve separate `Set-Cookie` headers, status codes and `Cache-Control: no-store`. Test spoofed forwarding headers, direct gateway access, HTTPS and CSRF. Replace the current loopback trust assumption.
+3. **Sign-in.** Store state, one-use handoffs and sessions in PostgreSQL. A callback can reach another function instance. [Guest transfer](AUTHENTICATION.md#server-integration-and-guest-handoff) requires confirmation and must preserve unsaved work on cancellation.
+4. **Chat.** Use [API Gateway REST response streaming](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html) with a Lambda proxy integration set to `STREAM` and a [streaming handler](https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html). Verify support in the chosen region. Test actual incremental delivery through CloudFront, gateway and adapter. Align origin idle, integration, function and model deadlines. Exercise long exports separately.
+5. **Interrupted edits.** A disconnect can leave a function running. Persist cancellation, turn ownership and result status. Recheck session, cancellation and revision before saving. Reconcile uncertain saves by turn ID. Preserve drafts and avoid automatic provider retries. Replace process-local [chat guards and opening attribution](../server/app.ts#L120) and rate limits with shared state. Treat caches as disposable.
+6. **Capacity.** Set per-function concurrency limits against measured Neon connection, CPU and memory headroom. Throttle expensive routes and signup independently. A preview surge must leave room for sign-in and saving. Show a retry time during overload. Test a stalled database and multiple users sharing one IP.
+
+### Temporary staging
+
+Keep separate provider clients, callback origins, roles, secrets, alert routes and an isolated Neon project with fictional fixtures. Never branch from real production data for tests. Protect staging access, serialize by callback origin and tag each temporary resource with its owner, run and expiry. Reuse stable callback infrastructure only if approved.
+
+Run cold and warm requests, sign-in on one instance and continuation on another, concurrent PDF and chat traffic, database wake-up, interruption and recovery. Record median and p95 first useful chat output, save time, preview latency, errors, memory, connections and cost per completed flow. Test local and shared networks. No production latency or scale guarantee follows from a local run.
+
+Clean up on success, failure and cancellation. Use an independent expiry check restricted to the staging namespace. Verify temporary functions, schedules, aliases, DNS, objects, Neon resources and credentials are gone. Preserve protected release evidence and approved shared infrastructure. Never let cleanup target production.
 
 ## Credential boundaries
+
+Before bootstrap, verify root and operator MFA, a tested recovery path and temporary access. Keep infrastructure changes in reviewed infrastructure changes separate from routine releases. Use a dedicated stack role with restricted pass-role permissions. Review replacements and protect production data resources against accidental deletion. Keep durable audit trails and alarms outside temporary stack lifecycles. Configure per-environment Bedrock and image flags off until verified, with no exempt production users.
 
 | Principal | Minimum practical access | Explicit exclusion |
 | --- | --- | --- |
 | Local engineer | Temporary IAM Identity Center profile for sandbox resources. Fake providers and disposable DB by default. | Production exports, permanent AWS access keys and customer data in development. |
 | PR and test jobs | Read repository content, install dependencies and run isolated services with throwaway credentials. | AWS credentials, OIDC write permission, real user data or production secrets. |
 | Main release publisher | Short-lived OIDC role. Put the release and manifest under a unique build prefix. Record bucket, key, object version and SHA-256. | Runtime secrets, deletion of versions, arbitrary SSM commands or database access. |
-| Staging or production deploy | Separate environment role. Check the approved release reference, send only a fixed activation document to the corresponding target and read status. | IAM editing, remote shell documents, Bedrock, secret values or DB connections. |
-| Application host | SSM managed-node permissions, read approved release versions, read selected runtime secrets, write sanitized logs, send from the verified SES identity and optionally invoke the selected model. | Migrator/master credentials, S3 writes to releases, secret enumeration or infrastructure changes. |
-| Migrator | Separate short-lived runner in the VPC with a dedicated security group and database DDL identity. Read only reviewed migration artifacts and its own credential. | Public web traffic, ongoing application service and inference. |
-| Recovery operator | Time-limited audited role for backup restore, deletion reconciliation and controlled credential recovery. | Routine CI and daily application access. |
-
-An EC2 [instance profile](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html) is a host boundary. Processes that can access metadata can exercise the role. A separate Linux user alone cannot isolate migrator privileges. Run migrations on a separate disposable managed EC2 runner with no inbound ports, a bounded lifetime and the same pinned release, or a dedicated [VPC-enabled CodeBuild job](https://docs.aws.amazon.com/codebuild/latest/userguide/vpc-support.html) with controlled egress. Protect who can change its code or parameters. Restrict deployment and review permissions as production-level access because deployed code can access application data.
+| Environment deployer | Separate staging and production permissions to promote reviewed artifacts and update scoped resources. Restrict role passing. | Secret values, unrestricted IAM edits, arbitrary shell, DB login or inference. |
+| API Lambda | Read only its runtime secrets, send from the approved SES identity, write sanitized logs and invoke the approved model when enabled. | Schema changes, deployment, migration secrets and administrative Neon access. |
+| Preview and cleanup | Separate execution roles and limited database grants for session validation or expiry respectively. Scheduler can invoke only cleanup. | Model, email, owner-level DB access and unrelated secrets. |
+| Migrator | Isolated one-shot job with reviewed migrations and a dedicated direct connection. | Runtime traffic, mail and model access. |
+| Recovery operator | Audited temporary access to protected backups and deletion reconciliation. | Routine app and CI access. |
 
 ### Where values live
 
-- GitHub environment **variables** hold only nonsecret identifiers such as `AWS_DEPLOY_ROLE`, `RELEASE_BUCKET`, `INSTANCE_ID` and `STUDIO_ORIGIN`. Keep real environment values out of the public repository. Do not put database URLs, provider secrets or long-lived AWS keys in Actions. Frontend `VITE_*` values are public.
-- Keep nonsecret settings in a root-owned service configuration or Parameter Store. Examples include auth base URL, provider client IDs, region, SES sender, DB endpoint, database name, CA path, feature flags, price revision and secret references. Validate each at startup. Refuse hosted startup with a missing HTTPS origin, a local database path, incomplete auth configuration or invalid limits.
-- Use [Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/best-practices.html) per environment for the auth secret/key ring, OAuth client secrets, application database password, separate migration password and any dedicated protection keys. Use [RDS-managed master credentials](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html) only for provisioning or emergency recovery. Fetch runtime values in memory through the instance role. Restrict GetSecretValue and any KMS decrypt grant to the necessary resources. Never log unreadable connection errors with a credential string.
+- GitHub environment variables hold nonsecret deployment identifiers. Frontend `VITE_*` variables are public. Keep all live values and evidence outside this repository.
+- Use function configuration for validated origins, region settings, feature flags, limits and secret references. Reject missing HTTPS configuration, invalid limits or a local DB path in hosted mode.
+- Use [Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/best-practices.html) per environment for pooled and direct Neon credentials, OAuth secrets, OTP protection and auth keys. Scope secret reads and key decryption per role. Use short-lived in-memory caching with refresh on rotation. Never print connection strings.
+
 - Maintain a private register of owner, scope, last change, expiry, rotation and revocation procedure. Exercise [rotation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html) in staging. Reconnect pools with the new DB credential, verify both new and draining requests, then retire the old credential. Follow the provider's supported secret overlap or a maintenance window. For auth keys follow the [library's rotation strategy](https://better-auth.com/docs/reference/security) and test stored encrypted values and active sessions. In a leak, revoke or isolate first, rotate, invalidate affected sessions, investigate access and artifacts, and assess reporting obligations. Record the exercise without secret values.
 
 ## CI and delivery changes
 
-| Stage | Existing implementation | Required change |
-| --- | --- | --- |
-| Pull request | [ci.yml](../.github/workflows/ci.yml) checks source, lockfile install, types, tests, build, Playwright, shell syntax, runtime audit and archive. Actions are SHA-pinned. [Dependabot](../.github/dependabot.yml) covers npm and Actions. | Resolve the [Linux failure](ROLLOUT.md#what-the-scan-established). Add real PostgreSQL service tests, migration from previous schema, mocked provider and SES cases, security scanning, artifact and infrastructure validation. Keep fork jobs unprivileged. Gate merges on required checks and protect workflow changes. |
-| Main candidate | Packages `dist`, server, shared and manifests. Installation runs again on the host. | Build **once** in the target Linux architecture, OS/libc and Node runtime. Include reviewed migrations and locked runtime dependencies, including native canvas, OCR and fonts. Test the extracted package in an empty directory without development dependencies or network installs. Extend [release checks](../scripts/check-release.mjs) for approved paths, symlinks, required migration checksums and configuration names. Do not include tests, credentials or private documents. |
-| Publish | [deploy.yml](../.github/workflows/deploy.yml) reruns verification and writes an object under the commit name on each dispatch. | Use a unique release key, versioning, encryption, TLS-only access, public access blocked and lifecycle expiry beyond rollback needs. Capture object version, checksum, commit, run ID, schema range and SBOM. Sign or attest the manifest and verify provenance. Separate publisher from deployer. Reject a mutable latest pointer. |
-| Staging | Manual main dispatch with OIDC and SSM. | Automatically deploy the approved main candidate after verification. Run additive migrations once under a DB lock from the isolated runner. Validate schema and readiness. Run synthetic HTTPS tests and save a sanitized result bound to the exact digest. |
-| Production | Manual environment selection with an independent rebuild. | Protected approval of the **same** digest, version and commit that passed staging. Verify the manifest and staging result again. Serialize releases per environment, reject stale candidates and forbid arbitrary refs. No rebuild or dependency resolution. Record previous compatible release. |
-| Activation | [activate.sh](../infra/activate.sh) invokes generic shell through SSM, installs dependencies, switches symlink and probes locally. | Replace `AWS-RunShellScript` access with a version-pinned [custom SSM document](https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-command-ssm-plugin-reference.html). Validate release identifiers and restrict location server-side. Fetch the exact version, verify checksum and provenance, unpack safely without root execution and seal the release read-only to the service user. Add draining, readiness, externally triggered rollback and disk cleanup. |
+Propose [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/what-is-sam.html) for infrastructure as code, pending approval. Review the exact change set and costs before creating resources. Separate provisioning from ordinary application releases.
 
-**OIDC trust.** Follow [GitHub's current AWS instructions](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws). Require `aud = sts.amazonaws.com` and the exact subject for this repository and specific environment. Verify the actual immutable owner/repository ID format before writing the policy. Do not assume a name-only subject. Use `id-token: write` only on the authorized job. For an environment subject, enforce `main` through [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) as well. Test that a fork, a branch and a staging session cannot deploy production. Require independent review when available. If a single operator must approve, record that limitation and use an explicit manual release gate with an evidence checklist.
+1. **Pull requests.** Require `verify` from GitHub Actions on an up-to-date PR to main with zero mandatory reviewers. The ruleset is a draft. Check enforcement separately. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Add disposable PostgreSQL, clean and upgrade migrations, provider mocks, infrastructure validation and package tests.
+2. **Main.** Build once for the chosen Lambda Linux architecture and Node runtime. Include native dependencies, fonts, web assets, migration checksums and the infrastructure revision. Exercise the packaged handlers without network installs. Extend [release scanning](../scripts/check-release.mjs) and verify bundle size, PDF output and streaming. Exclude local data, test dumps and secrets.
+3. **Publish.** Store encrypted, versioned artifacts under immutable keys. Attest the manifest with commit, run, object versions, SHA-256 digests, schema compatibility and dependency inventory. Verify provenance before promotion. Keep the release bucket separate from website assets.
+4. **Promote.** Test the candidate on temporary staging and retain sanitized evidence bound to its manifest. Require an explicit production decision. Promote those exact bytes without rebuilding. Reject stale refs or unverified inputs and serialize releases per environment.
+
+**OIDC trust.** Follow [GitHub's current AWS instructions](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws). Require `aud = sts.amazonaws.com` and the exact subject for this repository and specific environment. Verify the actual immutable owner/repository ID format before writing the policy. Do not assume a name-only subject. Use `id-token: write` only on the authorized job. For an environment subject, enforce `main` through [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) as well. Test that a fork, a branch and a staging session cannot deploy production. Use an explicit manual production decision with an evidence checklist for the solo operator.
 
 ### Deployment and rollback
 
-1. Confirm candidate, DB compatibility, recent restore point, model flags, alarms and the previous digest. Apply **expand** migrations first. Backfill in bounded batches. Retire old columns only in a later release after the rollback window. Failed migrations block activation.
-2. Add separate liveness and readiness checks. Today `/health` runs `SELECT 1`. Require the expected schema, a bounded DB read and initialized worker for readiness. Include a synthetic PDF test outside the frequent probe. Return only safe status externally. Verify the deployed revision privately. Do not invoke an AI model from a health check.
-3. Mark the old process draining. Let in-flight work finish within a defined deadline or cancel it cleanly. Current [shutdown](../server/index.ts#L26) forces exit after 30 seconds, shorter than one [35-second model timeout](../server/assistant.ts#L477). Test a deploy during a streamed edit, reconnect and locked replay. Switch the release atomically and restart. Expect a brief interruption on one host.
-4. Check local readiness, public TLS and origin, session cookies, provider return, import, edit, preview, PDF download and cross-account denial. Stop promotion on any failure. Retry transient probes within a short bound. If the new release is responsible, reactivate the last known compatible digest once and rerun health checks. If no known-good target exists or the old one fails, keep maintenance mode, page the operator and preserve evidence. A DNS or TLS failure needs edge repair.
-5. Never attempt a schema downgrade or overwrite live data as part of code rollback. For corruption freeze writes and follow [the restore drill](POSTGRES.md#backup-and-recovery-drill). For runaway AI, disable invocation and the feature flag, restart if required, verify manual edit and export, then investigate.
+1. Verify the previous working versions, schema range, alarms and recovery point. Run additive migrations once under lock with the separate migrator. Abort on failure. Defer destructive changes until rollback compatibility expires.
+2. Publish versioned functions and stage immutable frontend assets. Test candidate versions with synthetic traffic before switching aliases and the website entry point. Keep the previous assets available to open tabs. Keep first-launch access restricted until checks pass.
+3. Check HTTPS, cookies, handoff, ownership, preview, Undo, streaming, retries and cleanup. On regression restore compatible function aliases, schedule target, API configuration and previous website entry point. Verify cache refresh and active sessions.
+4. Never undo acknowledged writes automatically. If no compatible build works, pause writes, preserve drafts and follow the [recovery drill](POSTGRES.md#backup-and-recovery-drill).
 
 ## AI and operational controls
 
@@ -77,19 +95,10 @@ The [example policy](../infra/bedrock-runtime-policy.example.json) needs revisio
 
 Add token, image and attempt accounting to [turnMetrics.ts](../server/turnMetrics.ts) and the provider adapter. Before each call reserve a conservative upper bound using validated input size, output limit, model tariff and remaining daily/monthly credits. Reject when uncertain. Count repairs and cancelled calls that reached AWS. Retain reservations until ambiguous usage is reconciled. No unlimited-user bypass in hosted mode. [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html) supplies delayed alerts. Application enforcement is separate.
 
-Alert on repeated readiness failures, 5xx spikes, high latency, OTP abuse, delivery failures, elevated 401/403/429 rates, exhausted DB pools, storage or memory pressure, stale recovery points, expired cleanup jobs, PDF queue saturation and unexpected model spend. Record route templates, request IDs, status, queue and model timings, attempt counts and cost units. Exclude query strings, session values, email, messages and files. Assign each alert a recipient and response. Start with budget notices at 50%, 80% and 100%. Replace the single host with multiple instances behind a load balancer when actual availability or load warrants it. Verify shared quotas, turn ownership, trusted proxy handling and connection budgets first.
+Monitor function errors, throttling, duration, initialization, concurrency, API latency, OTP abuse, PDF failures, overdue cleanup, backup freshness and Neon quotas. Record route names, request IDs, status, timing and cost units. Exclude bodies, query strings, credentials, email addresses and résumé content. Alert a named responder. Keep routine probes independent of the database so idle projects can sleep.
 
-## Pilot cost envelope
+## Public beta cost estimate
 
-Illustrative **one** always-on Mumbai environment, 730 hours per month, Linux x86, Single-AZ PostgreSQL, no discounts or credits. The [AWS regional price lists](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-the-aws-price-list-bulk-api-fetching-price-list-files-manually.html) were sampled on 29 December 2026. Reprice before provisioning and size from staging measurements.
+Aim for single-digit USD per month for **light beta infrastructure** while Neon remains free. This is an unverified budget goal. Count [Lambda requests and GB-seconds](https://aws.amazon.com/lambda/pricing/) including time spent waiting on inference, [API Gateway calls and streaming](https://aws.amazon.com/api-gateway/pricing/), frontend delivery, logs, secret storage and reads, SES, backups and cross-region transfer. Reprice in the selected regions using measured requests, durations and bytes. Do not assume credits or free allowances.
 
-| Component | Calculation in USD | Monthly |
-| --- | --- | ---: |
-| [EC2 and EBS Mumbai list](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-south-1/index.csv) | t3.medium × 730 × $0.0448 + 20 GB gp3 × $0.0912 | $34.53 |
-| [RDS Mumbai list](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/ap-south-1/index.csv) | db.t4g.small × 730 × $0.042 + 20 GB gp3 × $0.131 | $33.28 |
-| [Public IPv4](https://aws.amazon.com/vpc/pricing/) | One address × 730 × $0.005 | $3.65 |
-| **Infrastructure subtotal** | Compute, the two volumes and IPv4 only | **$71.46** |
-
-Add separate staging uptime, migration runner, DNS and domain, [secrets and API calls](https://aws.amazon.com/secrets-manager/pricing/), encryption keys, [email](https://aws.amazon.com/ses/pricing/), monitoring, storage beyond included allowances, traffic, CPU credits, recovery drills, support and taxes. Two identical always-on environments roughly double the subtotal. Prefer disposable staging with synthetic data and recheck deletion of billable resources. Keep production persistent. Never delete recovery material to meet a budget.
-
-**Model example.** At [Kimi K3.1 Pro Highspeed India cross-region rates](https://aws.amazon.com/bedrock/pricing/) of $4.40 per million input tokens and $22 per million output tokens, an illustrative 5,000 input + 600 output costs $0.0352 per call before caching or extra units. At 50 such attempts daily for 30 days that is $52.80. This is a scenario, not measured usage or a ceiling. Start with a proposed $15 monthly AI allowance for the first five testers. Require separate approval of the total service budget and pause AI if its allowance runs out.
+Track model inference, domain, staging, optional WAF or provisioned concurrency, paid Neon capacity and tax separately. Set budget alerts at 50%, 80% and 100% of approved amounts. Agree on [Neon upgrade triggers](POSTGRES.md#free-tier-limits) and a separate enforceable AI ceiling before launch. Revisit the design if keeping compute warm, private networking or recovery guarantees become requirements.

@@ -1,6 +1,6 @@
 # Udbhavi Studio · Product and engineering plan
 
-For the next hosted release, follow the [launch plan](ROLLOUT.md). It brings managed PostgreSQL forward to the first hosted pilot, preserves threads in JSONB initially and separates the four requested sign-in methods from any future ChatGPT integration. The sections below record the product design and earlier sequence.
+For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Port storage to PostgreSQL for Neon first, then implement hosted sign-in and the Lambda release path. The product milestones below describe the existing app and its evaluation goals.
 
 **First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original. For a summary of features, challenges solved, timeline and a demo script, see the [showcase & engineering story](SHOWCASE.md).
 
@@ -18,7 +18,7 @@ An example session should take under ten minutes.
 
 **Working now** — Steps 1–5 for supported inputs, manual edits, local commands and bounded Bedrock suggestions. The sample conversation is a fictional, prewritten example with a real applicable edit. Blank projects start with an empty conversation. The server measures page count, page usage and split bullets in the same rendering pass that creates a PDF. It checks proposed changes again and returns a before/after count. The browser displays issues in the preview footer and the chat. A compact layout is a proposal, never a guarantee of one page.
 
-**Next** — Check import accuracy and time to export for a real vacancy, then map each proposed claim to supporting text and list missing qualifications. The first release can stay free by keeping editing, rendering and export independent of an inference budget. Leave billing, shared editing, template sales and other document types out of the first pilot.
+**Next** — Check import accuracy and time to export for a real vacancy, then map each proposed claim to supporting text and list missing qualifications. The first release can stay free by keeping editing, rendering and export independent of an inference budget. Leave billing, shared editing, template sales and other document types out of the first beta.
 
 ## What changes from earlier Udbhavi work
 
@@ -50,6 +50,8 @@ Offer import, guided setup, the template gallery and the fictional sample on a n
 
 ## Engineering layout
 
+The diagram and request paths describe the current local implementation. See the [hosted request flow](AWS-ROLLOUT.md#target-architecture) for changes to guest creation, storage and PDF rendering.
+
 ~~~mermaid
 flowchart LR
   F[Local PDF / DOCX / TXT / JSON] --> R[Review in browser]
@@ -72,13 +74,13 @@ flowchart LR
 | Storage | Current contents | Scaling step |
 | --- | --- | --- |
 | users, sessions | Optional email and password hash, random session token digest, expiry | Map verified identity issuer and subject to stable user IDs. Require proof before linking accounts. |
-| projects | Owner, title, résumé and threads in a JSON record, updated time | Split threads and messages out, add stable entry IDs, then move to PostgreSQL when multiple app processes need concurrent writes. |
+| projects | Owner, title, résumé and threads in a JSON record, updated time | Move hosted projects to PostgreSQL JSONB with a separate row revision before scaling out. Split messages later if needed. |
 | versions | Project, version, timestamp, reason and full résumé snapshot | Add parent lineage, renderer revision and template version for faithful historical reproduction. |
 | usage | Count per user per UTC day | Record units and actual cost, enforce a monthly spend ceiling, alert on anomalies. Keep content out of telemetry. |
 
 **Request boundaries.** GET /api/session starts a guest workspace or returns an existing account. POST /api/account/signup, login and logout control sessions. POST /api/draft returns structured fields for optional AI drafting or extraction without creating a project. POST /api/projects creates a new document. GET, POST and DELETE /api/projects/:id read, mutate and remove owned projects. The action union covers save, rename, thread, chat, reply and restore. GET /api/projects/:id/history lists versions. POST /api/preview accepts a validated draft and returns an uncached PDF. GET /health checks the process and database.
 
-**Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. In production a TLS proxy forwards to the same port. Logs should contain request IDs, error classes, timings and token counts only. The [release runbook](DEPLOYMENT.md) describes the current workflow.
+**Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. The legacy single-host pilot uses a TLS proxy. The proposed hosted API uses API Gateway. Logs should contain request IDs, error classes, timings and token counts only. The [legacy runbook](DEPLOYMENT.md) describes the single-host workflow.
 
 ## Assistant policy and provider choices
 
@@ -102,8 +104,8 @@ flowchart LR
 | 2 · Import reliability | Extend the existing DOCX and PDF column tests to scanned files and custom headings. Record source spans and unresolved fields. Explore importing a limited .tex subset as text. | Flag scans and ambiguous dates. On a 20-file authorized set, report per-field accuracy and missed links. Every omission is visible at review. Never execute user LaTeX. |
 | 3 · Role tailoring | Duplicate the baseline, match job requirements to evidence and explain which facts support each proposed change | Test 30 representative requests including prompt injection, absent skills and invented metrics. Unsupported claims must be flagged or turned into questions. |
 | 4 · Layout assistant | Automatic fitting, selectable text and approximate change highlights are in place. Verify reading order, font coverage and highlight accuracy on complex documents. | No text clipping in the fixture set. Preserve dates, links and experience under every template. Report any two-page result honestly. |
-| 5 · Invite-only staging | Managed identity or verified email, account recovery and deletion, privacy notice, quotas by spend, monitoring, encrypted backup and tested restore | Prove deletion, rollback, restore and tenant isolation. Verify all paths with Bedrock disabled. Invite only after cost and retention limits are documented. |
-| 6 · Public decision | Review five observed sessions and decide hosting budget, license and ChatGPT integration | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
+| 5 · Temporary staging | Managed identity or verified email, account recovery and deletion, privacy notice, quotas by spend, monitoring, encrypted backup and tested restore | Prove deletion, rollback, restore and tenant isolation. Verify all paths with Bedrock disabled. Rehearse concurrent functions, database wake-up, interrupted writes and quota exhaustion, then remove temporary resources. |
+| 6 · Public beta | Allow self-service access after the release checks. Observe five consenting users and review costs, usability and uptime | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
 
 ### Questions for the first five sessions
 

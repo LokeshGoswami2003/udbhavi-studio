@@ -4,7 +4,7 @@ Udbhavi Studio is a conversational résumé workspace built around one idea: **t
 
 This guide collects what the product does, how it is architected, the real-world challenges uncovered during iterative user acceptance testing (UAT), the engineering fixes that resolved them, and a short script for demoing the app.
 
-[README](../README.md) · [Architecture plan](PLAN.md) · [Deployment runbook](DEPLOYMENT.md) · [Credential boundaries](ACCESS.md)
+[README](../README.md) · [Architecture plan](PLAN.md) · [Hosted rollout](ROLLOUT.md) · [Legacy runbook](DEPLOYMENT.md) · [Credential boundaries](ACCESS.md)
 
 ---
 
@@ -66,7 +66,7 @@ flowchart LR
 | **AI & safety (`server/`)** | [orchestrator.ts](../server/orchestrator.ts), [assistant.ts](../server/assistant.ts), [agent.ts](../server/agent.ts), [conversation.ts](../server/conversation.ts), [modelTurn.ts](../server/modelTurn.ts), [jobReview.ts](../server/jobReview.ts), [visualReview.ts](../server/visualReview.ts), [design.ts](../server/design.ts), [quality.ts](../server/quality.ts), [coaching.ts](../server/coaching.ts), [passage.ts](../server/passage.ts) | Bedrock ToolLoopAgent adapter, prompts, copy/destination routing, evidence & exclusion validators, retry/throttle handling, job-fit & visual critique, offline coaching |
 | **PDF rendering (`server/`)** | [pdf.ts](../server/pdf.ts), [pagination.ts](../server/pagination.ts), [typography.ts](../server/typography.ts), [renderQueue.ts](../server/renderQueue.ts), [renderWorker.ts](../server/renderWorker.ts) | Worker-isolated PDFKit rendering, single-pass layout measurements, whole-entry page balancing, embedded font metrics & glyph checks |
 | **Shared contracts (`shared/`)** | [resume.ts](../shared/resume.ts), [chat.ts](../shared/chat.ts), [contact.ts](../shared/contact.ts), [job.ts](../shared/job.ts), [pdfCheck.ts](../shared/pdfCheck.ts), [pdfDesign.ts](../shared/pdfDesign.ts), [importReview.ts](../shared/importReview.ts), [templates.ts](../shared/templates.ts), [coaching.ts](../shared/coaching.ts), [coachChips.ts](../shared/coachChips.ts), [guide.ts](../shared/guide.ts) | Zod schemas, approval/refusal parsing, contact token splitting & URL normalization, job-posting detection & naming, template metadata, PDF design metadata |
-| **Operations (`infra/`, `scripts/`)** | [ci.yml](../.github/workflows/ci.yml), [deploy.yml](../.github/workflows/deploy.yml), [activate.sh](../infra/activate.sh), [studio.service](../infra/studio.service), [Caddyfile.example](../infra/Caddyfile.example), [check-release.mjs](../scripts/check-release.mjs), [smoke-resume.mjs](../scripts/smoke-resume.mjs), [templates.mjs](../scripts/templates.mjs) | SHA-pinned CI/CD, OIDC + SSM deployment with automatic health rollback, release/secret scanner, thumbnail generator, opt-in paid Bedrock smoke check |
+| **Operations (`infra/`, `scripts/`)** | [ci.yml](../.github/workflows/ci.yml), [deploy.yml](../.github/workflows/deploy.yml), [activate.sh](../infra/activate.sh), [studio.service](../infra/studio.service), [Caddyfile.example](../infra/Caddyfile.example), [check-release.mjs](../scripts/check-release.mjs), [smoke-resume.mjs](../scripts/smoke-resume.mjs), [templates.mjs](../scripts/templates.mjs) | SHA-pinned CI/CD, legacy OIDC + SSM deployment with automatic health rollback, release/secret scanner, thumbnail generator, opt-in paid Bedrock smoke check |
 
 ---
 
@@ -194,8 +194,8 @@ Use **fictional** applicant details for every live demo (never personal résumé
 
 ### Open items before a public hosted launch
 
-- **Identity & account recovery:** Add verified email signup, password reset, and abuse controls before opening public registration.
-- **Operations & backups:** Provision staging, encrypted off-host scheduled runs of `npm run backup`, restore rehearsals, spend alarms, and structured error/latency monitoring (never logging prompts or résumé text).
+- **Identity and recovery.** Complete the [PostgreSQL migration](POSTGRES.md), then add [verified sign-in, recovery and guest transfer](AUTHENTICATION.md).
+- **Operations and backups.** Rehearse [Lambda deployment](AWS-ROLLOUT.md) in temporary staging. Verify independent Neon backups, restore, rollback, quota alerts and content-free latency monitoring. The SQLite backup command applies only to local data.
 - **Licensing:** Choose and add a repository-wide open-source license if distributing broadly (bundled font licenses live under `public/` and `server/fonts/`).
 - **CI test expansion:** Promote any additional desired regression scenarios into the tracked `tests/` suite so clean clones run them automatically in GitHub Actions.
 - **Real-device checks:** Validate keyboard, screen-reader (NVDA/VoiceOver), and mobile touch-keyboard behavior on physical devices beyond browser emulation.

@@ -1,8 +1,15 @@
 # Access and credential boundaries
 
-For the hosted rollout see [in-app authentication](AUTHENTICATION.md) and [proposed credential boundaries](AWS-ROLLOUT.md#credential-boundaries). The existing example policy below only covers non-streaming calls. Verify streaming and project permissions before enabling hosted chat. ChatGPT access is outside the launch scope.
+For hosted Studio, follow the [Lambda credential boundaries](AWS-ROLLOUT.md#credential-boundaries) and [in-app authentication plan](AUTHENTICATION.md). The beta replaces EC2 instance credentials with separate function roles. The hosted path is pending. Keep real IDs, secret values, access evidence and account inventories outside Git. ChatGPT access is outside launch scope.
 
-## What is needed now
+## Planned hosted access
+
+- Use GitHub OIDC for publishing and environment-specific deployment. PR jobs use disposable PostgreSQL and fictional data with no AWS or Neon production access.
+- Resolve scoped Neon, Better Auth and provider secrets through Secrets Manager. Keep the runtime URL separate from the migrator’s direct connection. Never embed secrets in web assets, templates or workflow logs.
+- Restrict the API role to its secrets, SES and explicitly enabled Bedrock calls. Keep inference out of preview, cleanup and deployment roles. Verify streaming permissions and the independent Bedrock region before enabling hosted chat.
+- Verify operator MFA, recovery, rotation and access revocation before provisioning. Review older host policies before reuse. They do not grant the intended Lambda permissions.
+
+## Current local and legacy tooling
 
 Use the local app and AWS SDK credential resolution. No additional Bedrock API key is required. The Node server uses the Converse API with the India Kimi K3.1 profile. The browser calls the app API. It does not receive AWS credentials. See [AWS guidance on temporary credentials](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_service-with-iam.html).
 
@@ -10,12 +17,12 @@ Use the local app and AWS SDK credential resolution. No additional Bedrock API k
 | --- | --- | --- |
 | Local | Git-ignored .env with ENABLE_BEDROCK, AWS_REGION and BEDROCK_MODEL_ID. Optional AWS_PROFILE selects a named profile. | AWS SDK on the server resolves the signed-in profile. Prefer temporary credentials from IAM Identity Center. Never add access keys or a Bedrock token to .env or a VITE_ variable. |
 | Pull request and main CI | Synthetic test data, in-memory SQLite. | No AWS access is needed. The build has read-only repository access. |
-| Manual release job | GitHub environment variables AWS_DEPLOY_ROLE, RELEASE_BUCKET, INSTANCE_ID and STUDIO_ORIGIN. These are identifiers, not passwords. | Short-lived AWS role session from GitHub OIDC. Scope trust to the repository and environment. The deploy role does not need model access. |
-| Hosted app, when provisioned | Root-owned /etc/studio.env contains non-secret settings. Use PUBLIC_ORIGIN for HTTPS cookies. | The EC2 instance role can invoke only the intended model profile and fetch the correct release. Keep model access off until tested in staging. Store future OAuth client secrets outside Git and the browser in a managed secret store. |
+| Legacy manual release job | GitHub environment variables AWS_DEPLOY_ROLE, RELEASE_BUCKET, INSTANCE_ID and STUDIO_ORIGIN. These are identifiers, not passwords. | Short-lived AWS role session from GitHub OIDC. Scope trust to the repository and environment. The deploy role does not need model access. |
+| Legacy EC2 pilot only | Root-owned /etc/studio.env contains non-secret settings. Use PUBLIC_ORIGIN for HTTPS cookies. | The EC2 instance role can invoke only the intended model profile and fetch the correct release. Keep model access off until tested in staging. Store future OAuth client secrets outside Git and the browser in a managed secret store. |
 
 Run `npm run check:release` before pushing. CI repeats it and inspects the packaged archive before uploading. The script checks paths, a short list of credential formats and allowed environment variable names. It cannot detect all private content. Review the staged diff and screenshots. Keep original documents, user data and secrets outside the release. In case of accidental exposure, disable or rotate the credential first, check for unauthorized use, remove any affected artifacts and address Git history separately.
 
-[The sample role policy](../infra/bedrock-runtime-policy.example.json) is a starting point for the application role only. Replace ACCOUNT_ID at provisioning time and recheck the [current model routing](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html). It covers the non-streaming call through the Mumbai profile and its Mumbai and Hyderabad destinations. Confirm the policy in an isolated staging account. Do not attach the policy to a GitHub runner. The [deployment runbook](DEPLOYMENT.md) covers the separate release role and instance permissions.
+[The sample role policy](../infra/bedrock-runtime-policy.example.json) is a starting point for the application role only. Replace ACCOUNT_ID at provisioning time and recheck the [current model routing](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html). It covers the non-streaming call through the Mumbai profile and its Mumbai and Hyderabad destinations. Confirm the policy in an isolated staging account. Do not attach the policy to a GitHub runner. The [legacy deployment runbook](DEPLOYMENT.md) covers the separate release role and instance permissions.
 
 ## ChatGPT decision
 

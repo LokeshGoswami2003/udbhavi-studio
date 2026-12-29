@@ -2,9 +2,9 @@
 
 Describe your work to Kimi, watch your résumé update and export the PDF you see. On a computer, use **Chat** or **Edit** next to a live PDF. On a phone, **Preview** opens the same PDF. You can make a separate résumé for each job when attaching a posting.
 
-[Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Deployment runbook](docs/DEPLOYMENT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
+[Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Serverless architecture](docs/AWS-ROLLOUT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
-**Planning a hosted release?** Start with the [launch assessment and implementation order](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md). Social login, email codes and managed PostgreSQL are proposed next steps. The instructions below describe the current local build.
+**Hosted beta plan.** We selected AWS Lambda and Neon Free PostgreSQL for a public beta with temporary staging. Start with the [launch plan and implementation order](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md). The local build below still uses Express and SQLite. Hosted sign-in and serverless deployment are pending. The [single-host runbook](docs/DEPLOYMENT.md) only covers the older tooling.
 
 ## Building with the coach
 
@@ -105,7 +105,7 @@ The profile guide asks for missing details relevant to the draft. Each Save & co
 - PDF, DOCX and TXT import starts locally with text positions, paragraph structure, link targets and section heuristics. Review the fields, especially dates, bullets and links. Inputs are limited to 5 MB and PDFs to 12 pages. English image-only PDF pages use on-device text recognition. Complex columns, low-quality scans, arbitrary LaTeX and some writing systems can still require corrections. Studio embeds Japanese fallback fonts and flags characters outside its font coverage before export. JSON imports expect this app’s résumé schema.
 - When you reopen a new Studio PDF, Studio recognizes renamed sections and restores the design. A template you explicitly select takes priority. The StudioDesign property contains only fixed formatting choices, section identifiers and heading positions. Studio ignores missing or invalid design data. Text recovery from a PDF can still be imperfect. Use **Download a backup** for an exact editable copy.
 - The original file stays on the device. Local import starts with extracted text or file details. **PDF preview** sends the fields to the rendering server. It does not call Kimi. Choosing **Organize with Kimi** sends the extracted text, detected links and initial fields to the app server. Bedrock receives the text and links. Selecting **Save résumé** sends reviewed fields to the server. Render requests include the visible draft, including unsaved manual changes. Projects, versions, chats and account data are stored by the server. Keep local data and real résumés out of Git.
-- This is an early local build. Before a public hosted pilot, complete recovery, identity verification, privacy and retention controls, cost monitoring, and the release checks in the plan. No repository-wide open-source license has been selected. Bundled fonts have their own notices in public/.
+- This is an early local build. Before the public beta, complete recovery, identity verification, privacy and retention controls, cost monitoring, and the release checks in the plan. No repository-wide open-source license has been selected. Bundled fonts have their own notices in public/.
 
 ## Sections and layout
 

@@ -2,40 +2,50 @@
 
 [Launch plan](ROLLOUT.md) · Copy this template into restricted release records for each candidate. Keep this repository copy blank.
 
-**Current decision — hold public traffic.** Unchecked items are pending. Record each result with owner, timestamp and sanitized evidence. Any exception needs a named decision maker, expiry and mitigation. Never paste credentials, real résumés, raw logs, callback URLs with codes or database dumps here.
+**Target — public beta on Lambda and Neon with temporary staging.** Keep public traffic closed until the applicable checks pass. Unchecked items are pending. Record each result with owner, timestamp and sanitized evidence. Any exception needs a named decision maker, expiry and mitigation. Never paste credentials, real résumés, raw logs, callback URLs with codes or database dumps here.
 
 | Release field | Value to record privately |
 | --- | --- |
 | Candidate | Commit, Actions run, release digest, object version, expected schema and previous compatible release |
-| Scope | Environment, origin, approved territories and ages, invite cap, enabled providers and model flags |
-| Responsibility | Release owner, reviewer, privacy contact, incident primary and backup |
-| Spend and recovery | Approved service and AI budgets, restore point, tested recovery time and acceptable data loss |
+| Scope | Environment, origin, approved territories and ages, signup and abuse controls, enabled providers and model flags |
+| Responsibility | Release owner, optional reviewer, privacy contact, incident primary and backup |
+| Spend and recovery | Forecast service cost, spend alerts and AI allowance, restore point, tested recovery time and acceptable data loss |
 | Decision | Go, hold or roll back, timestamp, evidence location and next review |
 
 ## 1. Before synthetic staging
 
-- [ ] CI owner reproduced or diagnosed the [browser failure](ROLLOUT.md#what-the-scan-established). Two clean Linux main runs passed with archive verification. Test multiple legitimate users behind one public IP and a throttled guest retry. Verify that the proxy preserves the correct client address and production abuse controls remain active.
-- [ ] PR tests use synthetic data only. Branch and environment protections are verified. Unauthorized ref, fork, role and artifact substitution are rejected.
+- [ ] Confirm two clean Linux main runs through archive verification. The [recorded green run](ROLLOUT.md#what-the-scan-established) supplies one checkpoint. Test shared public IPs, spoofed headers, throttling and guest retry behind CloudFront and API Gateway.
+- [ ] PR tests use synthetic data only. Verify the PR rule on main requires an up-to-date passing `verify` job with zero mandatory reviewers. Check environment restrictions and the separate production approval. Unauthorized ref, fork, role and artifact substitution are rejected.
 - [ ] [PostgreSQL contract](POSTGRES.md) passed for a clean schema and an upgrade. Two simultaneous updates, duplicate retries, competing transfers and a failed snapshot leave consistent owner, revision, history and usage records.
-- [ ] Infrastructure change set, cost estimate, access policy and recovery procedure reviewed. Production secrets and data are unavailable to staging. Health probes disclose no configuration.
+- [ ] Confirm app, Neon, SES and Bedrock regions, cost approval, infrastructure change set, access policies, secrets, backup destination and recovery objectives. Review [Neon thresholds](POSTGRES.md#free-tier-limits) and identify who can approve an upgrade. Production secrets and data are unavailable to staging. Health probes disclose no configuration.
 - [ ] Provider registration tracker records owner, status, domain, exact redirect path and outstanding approval for Google, GitHub, LinkedIn and SES. Never store a secret in the tracker.
 
-## 2. Before the first real résumé
+## 2. Temporary staging and availability
 
-- [ ] Verify invite restrictions on guest creation, import, preview, sign-in and model calls. Uninvited access cannot create data. Public legal and support pages remain available.
+- [ ] Start a restricted, expiring staging stack from reviewed infrastructure code. Prove that no production resources or credentials are accessible. Record the release digest and template version.
+- [ ] Exercise cold and warm starts, Neon wake-up and concurrent traffic. Record median and p95 chat, save and PDF timings from India, function memory, DB connections, throttles and cost. Check native dependencies, fonts, layout headers, large exports and binary PDFs.
+- [ ] Start sign-in on one instance and complete it on another. Verify cookies and redirects through CloudFront, direct API access controls, no cached personal responses and no secrets in logs. Verify chat arrives incrementally and a disconnect cannot cause duplicate edits.
+- [ ] Simulate database interruption, quota exhaustion, overlapping cleanup jobs and stale connections. Verify recoverable drafts, snapshot consistency and usage records. Routine probes must allow Neon to sleep.
+- [ ] Rehearse a bad release. Roll back Lambda aliases, gateway changes, schedule target and web assets against the compatible schema. Verify sessions, PDF output and cross-account denial.
+- [ ] Verify both normal teardown and independent expiry after cancellation. Check for leftover staging functions, schedules, DNS, API routes, logs, storage, Neon projects and credentials. Retain sanitized evidence outside staging.
+
+## 3. Before the first real résumé
+
+- [ ] A new visitor can try the sample, import, edit and export without an invitation. Landing page traffic alone creates no stored workspace. Verify the eligibility notice, shared throttles, safe retry and accessible legal and support pages. Simulate abuse without blocking unrelated signed-in users.
 - [ ] Run [authentication tests](AUTHENTICATION.md#release-tests) for every enabled method on HTTPS, desktop and mobile. Verify refusal, recovery, wrong state, expiry, OTP replay, private email, cancelled login, second tab and session revocation. No linking by email alone.
 - [ ] Guest A edits a sample, imports a fictional two-page file, selects a design and signs in. Guest work transfers once with confirmation. Account B cannot fetch, change, export, restore or remove A's data. A cancelled return, project cap or missing email preserves the draft.
 - [ ] Reopen on another device, create a job copy, edit, undo, export PDF and DOCX and inspect text, order, page breaks and links. Download the account archive, remove the last project and delete the account. Confirm access ends everywhere.
-- [ ] Complete [privacy proof](PRIVACY.md#proof-before-invites). Legal scope, processor register, retention exceptions, notices, support and grievance contacts, choice records and deletion jobs are approved. No content in telemetry.
-- [ ] Rebuild the web host from code with no application data copied. Rotate a runtime credential, test failure of an expired secret and a wrong database CA. Verify no fallback SQLite file.
-- [ ] Restore a private database copy. Revoke restored sessions and replay withdrawals and erasures. Record measured data loss and elapsed recovery time. Keep restored production data out of staging.
+- [ ] Complete [privacy proof](PRIVACY.md#proof-before-public-beta). Legal scope, processor register, retention exceptions, notices, support and grievance contacts, choice records and deletion jobs are approved. No content in telemetry.
+- [ ] Recreate the function deployment without copying application data. Rotate a runtime credential, test failure of an expired secret and a wrong database CA. Verify no fallback SQLite file.
+- [ ] Complete the [isolated restore drill](POSTGRES.md#backup-and-recovery-drill) from an independent backup and a recent recovery point. Revoke restored sessions and replay withdrawals and erasures. Record measured data loss and elapsed recovery time. Keep restored production data out of staging.
 - [ ] Demonstrate a failed migration blocks activation, a failed health probe rolls back safely and an in-flight edit survives or offers recovery. Confirm alarms reach the operator. Rehearse breach triage against each applicable clock.
 
-## 3. Before AI or expanded access
+## 4. Open public beta
 
 - [ ] With AI off, manual edit, preview, restore and download work. With consent declined there are zero model calls. Images remain disabled. Verify effective Bedrock routing, project, retention, invocation logging and permission scope.
 - [ ] With fictional consented data, exercise both streaming and non-streaming paths. Stop during a response. Retry and verify a completed turn is not billed twice. Check personal, shared, cost and retry controls. Demonstrate the kill switch and manual fallback.
-- [ ] Production uses the exact digest that passed staging. Review live TLS and basic synthetic checks before invitations. Start with five adults and a monitored support channel.
-- [ ] Review pilot completions, time to reviewed PDF, unwanted changes, unresolved support issues, crashes and actual cost per export. Confirm all four requested sign-in methods are available before the planned public launch. Record a separate expansion decision.
+- [ ] Verify Google, GitHub, LinkedIn and email codes on the public origin before announcing availability. Test the signup pause and ensure existing users retain safe access to their accounts. Confirm the monitored support channel.
+- [ ] Verify the production digest matches staging, the public origin passes TLS and synthetic checks, backups are current and incident alerts reach the operator. Record the go/no-go decision before opening public traffic.
+- [ ] After release, review five consenting sessions, time to reviewed PDF, unwanted changes, unresolved support issues, crashes and cost per export. Recheck Neon quotas and confirm no temporary staging resources remain.
 
 **Stop immediately** on cross-account access, unexplained data loss, unapproved sharing, missing deletion reconciliation, broken recovery or uncontrolled spend. Restrict admissions, disable the affected path, preserve minimal evidence and follow [operational rollback](AWS-ROLLOUT.md#deployment-and-rollback) and [incident handling](PRIVACY.md#user-rights-and-incident-handling).

@@ -1,24 +1,40 @@
-# Managed PostgreSQL and data migration
+# Neon PostgreSQL and data migration
 
-[Launch plan](ROLLOUT.md) · Proposed design for hosted Studio
+[Launch plan](ROLLOUT.md) · Phase 1 · Implementation pending
 
-**Start hosted Studio on private Amazon RDS for PostgreSQL in `ap-south-1`.** The application host can be replaced without copying a data directory. It processes text and PDFs in memory. The browser still downloads files. PostgreSQL holds account and document state, including guest projects. Never mount the production SQLite directory on EC2 or fall back to an empty local database when PostgreSQL fails.
-
-## Why RDS
-
-The app already uses AWS for model access and has a single-host release path. RDS allows private security-group access, managed backups and an explicit region without another production data processor. The trade-off is paying for provisioned capacity at low traffic. [Neon](https://neon.com/docs/introduction/regions) and [Supabase](https://supabase.com/docs/guides/platform/regions) are credible alternatives if the budget changes. Before selecting either, verify the specific plan's available region, connectivity from AWS, connection limits, sleep behavior, subprocessors, data transfers, [Neon recovery window](https://neon.com/docs/manage/backups) or [Supabase backup policy](https://supabase.com/docs/guides/platform/backups), deletion and export. Keep the application on portable PostgreSQL. A managed database choice does not dictate the login provider.
+Use Neon Free PostgreSQL for hosted Studio. Local development still runs on SQLite. Start with disposable PostgreSQL for development and CI so database work can proceed without cloud credentials. Lambda must never open a local SQLite file. A missing connection must stop hosted writes and preserve the browser draft.
 
 ## Target configuration
 
-- Select a currently supported RDS PostgreSQL major version available in Mumbai. Pin the same major in CI, staging and production. Start with Single-AZ only for a downtime-tolerant small pilot. Move to [Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZSingleStandby.html) before promising higher availability. A standby does not replace backups.
-- Use [private subnets in two availability zones](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html), public access off and ingress on 5432 only from the application and controlled migration security groups. Separate staging and production instances, roles, keys and accounts where practical. No access from public GitHub runners.
-- Enable [encryption at creation](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html), deletion protection, automated backups, storage alarms and a defined storage autoscaling ceiling. Force [TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html) and verify the AWS CA and DNS hostname. Test an invalid CA fails. Track certificate expiry.
-- Use `pg` with parameterized queries and versioned, checksum-tracked SQL migrations. Scope the runtime role to required DML, sequences and schemas. Revoke public schema creation. Keep DDL with a separate migrator. Store authentication tables in a dedicated schema and review generated migrations before applying. Do not run schema creation on service startup.
-- Start with bounded pools, for example five app connections per process plus a separately bounded auth pool. Budget all processes and migration/admin headroom against the DB's limit. Set connection, statement, lock and idle-in-transaction timeouts. Verify the client [SSL configuration](https://node-postgres.com/features/ssl) survives connection string parsing. Fail readiness on connectivity or schema mismatch. Return a retryable error and preserve the user's draft.
+- Confirm the [region](https://neon.com/docs/introduction/regions) and data processing terms before provisioning. Singapore is proposed. Use separate staging and production projects with distinct credentials and synthetic staging data. Pin the same supported PostgreSQL major across local tests, CI and both hosted environments.
+- Use standard SQL and `pg`. Use the [pooled connection](https://neon.com/docs/connect/connection-pooling) for short application transactions and the direct endpoint for migrations and logical backups. Avoid session-level state on a transaction pool. Keep each transaction on one checked-out client.
+- Follow [Neon’s Lambda guide](https://neon.com/docs/guides/aws-lambda) for server certificate and hostname verification. Validate the final driver settings with a wrong CA and hostname test. Keep credentials in separate managed secrets. Never expose a database URL to the client, PR jobs, logs or build artifacts.
+- Limit pools per warm execution environment. Budget for concurrent API, auth, rendering, cleanup and rollout versions plus admin headroom. Test connection reuse after idle suspension and credential rotation. Bound connection, lock, statement and idle transaction times.
+- Separate runtime, cleanup, backup and migration privileges. Revoke public schema creation. Use parameterized queries and reviewed, checksum-tracked migrations under a lock. Keep identity tables in their own schema. No schema creation at function startup.
+
+## Free tier limits
+
+[Neon plan reference](https://neon.com/docs/introduction/plans), checked 30 December 2026. Recheck before provisioning and promotion. The selected tier offers no private network or uptime SLA.
+
+| Limit per project | What to measure and how to respond |
+| --- | --- |
+| 100 CU-hours per month | At 0.25 CU this covers 400 active hours. The database sleeps after five idle minutes. Avoid frequent SQL health checks, guest creation on page views and minute-by-minute cleanup. Test the first save after sleep. |
+| 1 GB PostgreSQL storage | Measure projects, threads, full snapshots, indexes and auth records. New writes needing space can fail. Preserve Undo and exports. Never silently prune history to fit. |
+| 5 GB public egress per month | Track bytes returned to the API including versions, archives and backups. Page lists and read only necessary columns. Avoid downloading all project bodies for summaries. |
+| Instant restore up to six hours or 1 GB of changes, whichever comes first | Test actual recoverable history. Keep separately protected backups and a deletion ledger. |
+
+Compute or transfer exhaustion can suspend access until renewal or upgrade. Alert on projected exhaustion and at proposed 50% and 80% utilization. At 80% review paid capacity with the operator, pause nonessential work and restrict new signups if needed. Preserve capacity for existing users and recovery. Do not assume an automatic upgrade. Test a quota failure with synthetic faults before launch.
+
+## First implementation checkpoint
+
+1. Add tests for existing ownership, guest expiry, version and usage behavior before moving SQL. Isolate all application calls behind the same asynchronous contract.
+2. Add the initial schema and migration runner. Test both clean installation and upgrade from the previous fixture schema when available. Keep the app buildable throughout.
+3. Run against a disposable PostgreSQL service in GitHub Actions. Exercise concurrent saves across separate clients, duplicate turns, a failed snapshot rollback, quota contention, competing transfers, guest cleanup and export isolation. Verify full document and history fidelity after reopening.
+4. Demonstrate a local end-to-end edit, reload, Undo and PDF export without AWS access. Move to [authentication](AUTHENTICATION.md) after these pass. Check Neon pooling and wake-up behavior in approved staging.
 
 ## Code and schema work
 
-The current [store](../server/store.ts#L40) opens synchronous SQLite. [API handlers](../server/app.ts#L221) run additional SQL directly. Add an asynchronous storage interface before porting queries. Both adapters must pass the same contract suite while local SQLite remains supported. Move session lookup, guest creation, dashboard, archive, health, deletion, history, version restore, quota and cleanup behind it. Remove direct `store.db` use from request handlers and [process shutdown](../server/index.ts).
+The current [store](../server/store.ts#L40) opens synchronous SQLite. [API handlers](../server/app.ts#L221) run additional SQL directly. Add an asynchronous storage interface before porting queries. Use a common contract suite during the transition. Decide whether to keep the local SQLite adapter before removing support. Move session lookup, guest creation, dashboard, archive, health, deletion, history, version restore, quota and cleanup behind it. Remove direct `store.db` use from request handlers and [process shutdown](../server/index.ts).
 
 | Current state | Proposed hosted representation | Invariant |
 | --- | --- | --- |
@@ -33,7 +49,7 @@ Keep threads in JSONB initially to avoid changing the product model during cutov
 
 ## Write rules
 
-- **Each mutation** checks the authenticated owner and the expected row revision on the server. Use `UPDATE … WHERE id = $1 AND owner_id = $2 AND revision = $3 RETURNING revision` with `revision = revision + 1`. A missing or foreign project returns 404. A known stale owned revision returns 409 with the current recovery UI. A rename, chat, skip or proposal also bumps the row revision. Only a new résumé snapshot advances the user-visible version. The existing [whole-body check](../server/store.ts#L166) catches both kinds of writes.
+- **Each mutation** checks the authenticated owner and the expected row revision on the server. Use `UPDATE … WHERE id = $1 AND owner_id = $2 AND revision = $3 RETURNING revision` with `revision = revision + 1`. A missing or foreign project returns 404. A known stale owned revision returns 409 with the current recovery UI. A rename, chat, skip or proposal also bumps the row revision. Only a new résumé snapshot advances the user-visible version. The existing [whole-body check](../server/store.ts#L176) catches both kinds of writes.
 - **One transaction, one checked-out client** for each save plus snapshot, copy, transfer or reservation. Always roll back and release on error. [node-postgres transaction guidance](https://node-postgres.com/features/transactions). For create/transfer lock affected owners in stable order, revalidate session and consent, recount against the 30-project cap, move projects and consume the one-use claim. Keep library session rotation after commit idempotent. A broken return must resume the same completed transfer.
 - **Long model work** reserves a unique owner and turn key, request digest and expiring lease before calling AWS. Return the stored result on an exact replay. Reject reused keys with different input. Release locks before inference, email or rendering. Recheck session, lease and project revision before applying. A crash after an ambiguous provider call must surface a recoverable status without automatically billing again.
 - **Quota changes** need awaited operations through [modelTurn.ts](../server/modelTurn.ts#L11), [app.ts](../server/app.ts#L348) and the orchestrator. Lock shared then personal counters consistently. Atomically reserve a conservative cost bound for each provider attempt, including retries. Use idempotent refunds for eligible personal turns only. Reconcile actual usage when available. Fail closed on unknown budget state.
@@ -52,11 +68,17 @@ Keep threads in JSONB initially to avoid changing the product model during cutov
 4. Reconcile per-owner counts, ownership, latest résumé vs snapshot, thread IDs, messages, links, jobs, pending changes, timestamps and usage. Compare canonical content in the restricted runner. Report counts and mismatches only. Rerun the importer and verify no duplicates. Test two accounts, a guest, PDF export, history, undo, stale write and archive.
 5. Before reopening writes, a failed check means stop and return to the unchanged source. After PostgreSQL accepts writes it is authoritative. Roll back to a compatible application against PostgreSQL or fix forward. Never switch back to a stale SQLite copy. Retire encrypted migration material on the approved schedule.
 
+## Database interruption
+
+On connection loss, discard broken clients, reconnect with bounded backoff and jitter, and keep unsaved input available. Read the committed turn ID or revision before retrying an uncertain write. Never replay an AI request blindly. For a suspended project, stop retry loops, explain the interruption and alert the operator.
+
+Rehearse cold wake-up and loss of connectivity with two active editors. Verify the last acknowledged version, session continuity, usage counters and absence of duplicate turns. Measure time to recovery and confirm no local database was created.
+
 ## Backup and recovery drill
 
-Proposed pilot targets are **at most 15 minutes of data loss and recovery within four hours** for a recoverable database incident in-region. These are unmeasured objectives. They exclude a regional outage. Use [14 days of automated backups](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.BackupRetention.html) initially, subject to the approved retention schedule. Track manual and final snapshots separately. Monitor latest restorable time. Keep the minimum erasure ledger outside the recovery timeline in a separate restricted encrypted store, with expiry beyond the oldest restorable copy.
+The earlier proposal of 15 minutes of data loss and four hours to recover remains unproven. Agree on achievable objectives and retention before launch. The short Neon history cannot substitute for a separately recoverable backup. Set an encrypted logical backup schedule, independent restricted destination, access policy and expiry consistent with those objectives. Include backup traffic in the quota forecast. If the drill misses the agreed targets, change tier or design before accepting real data.
 
-1. Rehearse before invitations, after migration or backup changes and monthly during pilot. Record the selected point and incident clock. Freeze writes and record release and schema versions.
-2. [Restore to a new private instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html) with no public traffic, outbound mail or AI. Recheck encryption, groups, parameter settings and credentials. Invalidate all restored sessions, challenges, invitations and handoffs.
-3. Reapply deletions and withdrawals since the restored time from the independent ledger **before** access. Reconcile spend and ambiguous turns. Test tenant isolation, foreign keys, current versions, fictional PDF export and a previously deleted account remaining absent.
-4. Point the application at the new endpoint, refresh secrets and pools, check readiness, then reopen traffic. Keep the former DB isolated until the recovery owner signs off. Record actual point loss, elapsed time, exceptions and disposal dates. If objectives fail, postpone expansion.
+1. Test before launch, after migration or backup changes and monthly during beta. Monitor backup age and failed jobs. Record the incident start, selected recovery point and compatible application and schema versions. Freeze writes.
+2. Restore to an isolated database with fresh credentials, restricted access and no outgoing email, AI or public traffic. Rehearse both recent point-in-time recovery and a logical backup beyond the provider window. Keep production copies out of staging.
+3. Revoke all restored sessions, pending handoffs and codes. Replay withdrawals and erasures from a small independent, encrypted ledger kept beyond the oldest restorable copy. Reconcile usage reservations. Verify ownership, constraints, latest revisions, export and deletion with synthetic probes.
+4. Update the connection secrets, refresh pools and verify the recovered application before reopening. Record measured data loss, elapsed time and disposal dates. Keep the former database isolated until signed off.
