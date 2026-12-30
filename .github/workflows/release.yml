@@ -1,0 +1,39 @@
+name: Release Studio
+run-name: ${{ inputs.request_production && 'Stage and request production approval' || 'Stage only' }} · ${{ github.ref_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_production:
+        description: Offer production approval after staging succeeds
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+  staging:
+    needs: build
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: staging
+      manifest: ${{ needs.build.outputs.manifest }}
+  production:
+    needs: [build, staging]
+    if: inputs.request_production && needs.staging.result == 'success'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: production
+      manifest: ${{ needs.build.outputs.manifest }}

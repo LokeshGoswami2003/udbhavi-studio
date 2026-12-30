@@ -51,6 +51,7 @@ for (const [method, fn] of [
   assert.equal(r[method + 'Permission'].Properties.FunctionName.Ref, fn)
   assert.ok(r[method].Properties.Integration.Uri['Fn::Sub'].includes('${' + fn + '}'))
 }
+assert.equal(r.ExpiryBatch.Properties.ScheduleExpression, 'rate(6 hours)')
 assert.equal(r.ExpiryBatch.Properties.Target.Arn.Ref, 'CleanupLive')
 assert.equal(
   r.ScheduleRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.Ref,

@@ -70,6 +70,8 @@ for (const [method, id] of [
   uri['Fn::Sub'] = uri['Fn::Sub'].replace(id + '.Arn', id + 'Live')
   r[method + 'Permission'].Properties.FunctionName = ref(id + 'Live')
 }
+// Idle private databases can sleep between sweeps. Access checks enforce expiry.
+r.ExpiryBatch.Properties.ScheduleExpression = 'rate(6 hours)'
 delete r.ExpiryBatch.Properties.EndDate
 r.ExpiryBatch.Properties.Target.Arn = ref('CleanupLive')
 r.ScheduleRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource = ref('CleanupLive')
