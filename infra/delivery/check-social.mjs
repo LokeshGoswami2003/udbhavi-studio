@@ -185,8 +185,8 @@ assert.deepEqual(settings, {
   KIMI_VISUAL_REVIEW: 'false',
   AI_PRICE_REVISION: 'kimi-in-standard-2026-12-30',
   AI_ATTEMPT_MICROS: '250000',
-  AI_DAILY_MICROS: '2000000',
-  AI_SHARED_DAILY_CALLS: '8',
+  AI_DAILY_MICROS: '5000000',
+  AI_SHARED_DAILY_CALLS: '20',
 })
 const grant = ai.StagingBedrock
 assert.equal(grant.Condition, 'PrivateStaging')
