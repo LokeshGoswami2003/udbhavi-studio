@@ -1,8 +1,6 @@
 name: Verify studio
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_call:
     outputs:
       manifest:

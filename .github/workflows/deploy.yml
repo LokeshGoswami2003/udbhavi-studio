@@ -17,10 +17,11 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected &&
       (inputs.destination == 'staging' || inputs.destination == 'production') &&
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.identity_only ||
-       (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-        inputs.manifest != ''))
+      ((inputs.identity_only && github.event_name == 'workflow_dispatch' && inputs.manifest == '') ||
+       (!inputs.identity_only && inputs.manifest != '' &&
+        (github.event_name == 'push' ||
+         (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner))))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ inputs.destination }}
