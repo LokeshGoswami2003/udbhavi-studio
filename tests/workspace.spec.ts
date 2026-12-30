@@ -677,7 +677,13 @@ test('direct chat updates the PDF, survives reload, undoes and saves formatting'
   await expect(button('Auto-save')).toBeEnabled()
   const input = page.getByLabel('Message', { exact: true })
   await input.fill('Set title to Platform Lead and add skills Rust')
+  // A cold sample preview may still be rendering when the edit is saved.
+  const editedPreview = page.waitForResponse(
+    (r) => r.url().endsWith('/api/preview') && r.request().postDataJSON().role === 'Platform Lead',
+    { timeout: 15000 },
+  )
   await input.press('Enter')
+  expect((await editedPreview).status()).toBe(200)
   const pdf = page.locator('.paper-area')
   await expect(pdf).toContainText('Platform Lead')
   await expect(pdf).toContainText('Rust')

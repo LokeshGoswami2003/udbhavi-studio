@@ -8,6 +8,7 @@ import { openPostgres } from '../server/postgres.ts'
 import { disposable } from './disposable.ts'
 import { sample } from '../shared/resume.ts'
 import { chatStream } from '../shared/chat.ts'
+import { sendChat } from '../client/io.ts'
 
 const origin = 'https://studio.example.org'
 const key = randomBytes(32).toString('hex')
@@ -139,6 +140,29 @@ test('gateway rejects ambiguous credentials and oversized bodies before forwardi
   assert.equal(redirect.headers.location, origin + '/')
   assert.deepEqual(redirect.cookies, ['a=; Max-Age=0', 'b=2; Secure'])
   assert.equal(redirect.body.length, 0)
+})
+
+test('Stop uses a separate request after the browser aborts the chat stream', async (t) => {
+  const controller = new AbortController()
+  const ids = { thread: randomUUID(), turnId: randomUUID() }
+  const path = '/projects/' + randomUUID()
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    requests.push(url)
+    if (requests.length === 1) {
+      controller.abort()
+      throw controller.signal.reason
+    }
+    assert.equal(init.method, 'POST')
+    assert.equal(init.signal?.aborted, false)
+    assert.deepEqual(JSON.parse(String(init.body)), ids)
+    return Response.json({ ok: true })
+  })
+  await assert.rejects(
+    sendChat(path, { ...ids, text: 'Edit my summary' }, { signal: controller.signal }),
+    { name: 'AbortError' },
+  )
+  assert.deepEqual(requests, ['/api' + path, '/api' + path + '/stop'])
 })
 
 test(
