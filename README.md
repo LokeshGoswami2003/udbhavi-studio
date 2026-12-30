@@ -4,7 +4,7 @@ Describe your work to Kimi, watch your résumé update and export the PDF you se
 
 [Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Serverless architecture](docs/AWS-ROLLOUT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
-**Hosted beta plan.** Studio requires PostgreSQL 17 and [Better Auth](docs/AUTHENTICATION.md). The proposed deployment uses AWS Lambda and Neon. See the [launch plan](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
+**Hosted beta plan.** Studio requires PostgreSQL 17 and [Better Auth](docs/AUTHENTICATION.md). The proposed deployment uses AWS Lambda and Neon. See the [launch plan](docs/ROLLOUT.md), [GitHub Actions delivery runbook](docs/DELIVERY.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## Building with the coach
 

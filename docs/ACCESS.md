@@ -2,9 +2,13 @@
 
 For hosted Studio, follow the [Lambda credential boundaries](AWS-ROLLOUT.md#credential-boundaries) and [in-app authentication plan](AUTHENTICATION.md). The beta replaces EC2 instance credentials with separate function roles. The hosted path is pending. Keep real IDs, secret values, access evidence and account inventories outside Git. ChatGPT access is outside launch scope.
 
-## Planned hosted access
+## GitHub deployment access
 
-- Use GitHub OIDC for publishing and environment-specific deployment. PR jobs use disposable PostgreSQL and fictional data with no AWS or Neon production access.
+The [delivery runbook](DELIVERY.md#setup-status-on-30-december-2026) records the verified AWS trust configuration and pending sign-in tests. The build job has read-only repository access. Only the delivery job requests a GitHub OIDC token for the selected environment. It uses the environment's `AWS_ACCOUNT_ID` to request a 30-minute AWS session. No long-lived AWS keys are needed in GitHub.
+
+## Application access before launch
+
+- Keep PR tests on disposable PostgreSQL and fictional data with no AWS or Neon production access.
 - Resolve scoped Neon, Better Auth and provider secrets through Secrets Manager. Keep the runtime URL separate from the migrator’s direct connection. Never embed secrets in web assets, templates or workflow logs.
 - Restrict the API role to its secrets, SES and explicitly enabled Bedrock calls. Keep inference out of preview, cleanup and deployment roles. Verify streaming permissions and the independent Bedrock region before enabling hosted chat.
 - Verify operator MFA, recovery, rotation and access revocation before provisioning. Review older host policies before reuse. They do not grant the intended Lambda permissions.
