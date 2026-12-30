@@ -13,6 +13,8 @@
 
 Both GitHub environments accept only protected main. Production requires the owner's approval. The temporary AWS roles passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
 
+Both private targets passed the access checks. The first staging attempt stopped at `GetAlias` before traffic switched. After correcting the roles, [the retry](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52753120691/attempts/2) deployed `b2f3d5b`. An operator restored all three original Lambda aliases and the maintenance page, verified them, then restored the candidate. All 22 synthetic HTTP checks and the cleanup invocation passed. The outstanding production review was canceled to make way for continuous delivery. This run did not test production promotion.
+
 ## What ships
 
 1. The read-only build runs PostgreSQL tests, browser tests, release scanning, dependency audit and Lambda packaging. It outputs the commit, run ID, both package digests and the normalized SQL digest. Both artifacts expire after seven days.
