@@ -1,5 +1,11 @@
 # Udbhavi Studio release notes
 
+## Private staging sign-in · 30 December 2026
+
+- [PR #8](https://github.com/LokeshGoswami2003/udbhavi-studio/pull/8) added temporary browser access to staging and publication of a changed social configuration even when the Lambda ZIP is unchanged.
+- The [staging-only release](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52783505233) enabled Google, GitHub and LinkedIn. The operator confirmed sign-in. [Provider checks](AUTHENTICATION.md#staging-results) record redirect, cancellation, account linking and token retention results.
+- The [operations handbook](OPERATIONS.md) consolidates the current deployment process and recovery instructions. Production remains on the earlier approved build.
+
 ## First private production release · 30 December 2026
 
 - Studio moved to PostgreSQL 17 and [Better Auth](AUTHENTICATION.md). Google, GitHub and LinkedIn sign-ins reached the same workspace locally using a matching verified email address.

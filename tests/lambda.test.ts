@@ -408,3 +408,106 @@ test('social sign-in crosses Lambda workers, keeps one workspace and rejects exp
   await sql.query('UPDATE studio_session SET "expiresAt"=now()')
   for (const cookie of sessions) assert.equal((await session(cookie)).account, null)
 })
+
+test('private email sign-in uses SES only for the test inbox and works across API workers', async (t) => {
+  const { SESv2Client, SendEmailCommand } = await import('@aws-sdk/client-sesv2')
+  const email = 'operator@example.org'
+  const env = { ...process.env }
+  t.after(() => {
+    process.env = env
+  })
+  Object.assign(process.env, {
+    AWS_LAMBDA_FUNCTION_NAME: 'test',
+    PUBLIC_ORIGIN: origin,
+    BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+    ENABLE_BEDROCK: 'false',
+    STUDIO_LOCAL_MAIL: 'false',
+    SES_REGION: 'ap-southeast-1',
+    SES_FROM: email,
+    STUDIO_OTP_RECIPIENT: email,
+    AUTH_DAILY_EMAILS: '3',
+    GITHUB_CLIENT_ID: 'fixture',
+    GITHUB_CLIENT_SECRET: 'fixture',
+  })
+  const db = await disposable(true)
+  const stores = [openPostgres(db.url), openPostgres(db.url)]
+  const workers = stores.map((store) => gateway(buildApp(store).app, 'api', origin, key))
+  t.after(async () => {
+    await Promise.all(workers.map((w) => w.close()))
+    await Promise.all(stores.map((store) => store.close()))
+    await db.drop()
+  })
+  const [a, b] = workers
+  const sql = stores[0].pool
+  const outbox: string[] = []
+  let failed = false
+  t.mock.method(
+    SESv2Client.prototype,
+    'send',
+    async (command: InstanceType<typeof SendEmailCommand>) => {
+      assert.ok(command instanceof SendEmailCommand)
+      assert.equal(command.input.FromEmailAddress, email)
+      assert.deepEqual(command.input.Destination, { ToAddresses: [email] })
+      const message = command.input.Content?.Simple?.Body?.Text?.Data ?? ''
+      const code = message.match(/\b\d{6}\b/)?.[0]
+      assert.ok(code)
+      if (failed) throw new Error('SES diagnostic that must stay private')
+      outbox.push(code)
+      return { MessageId: 'fixture' }
+    },
+  )
+  const post = (server: Gateway, action: string, body: object) =>
+    call(server, {
+      httpMethod: 'POST',
+      path: '/api/auth/' + action,
+      headers,
+      body: JSON.stringify(body),
+    })
+  const session = (cookie = '') =>
+    call(a, {
+      httpMethod: 'GET',
+      path: '/api/session',
+      headers: { ...headers, Cookie: cookie },
+    })
+  const resetMinute = () =>
+    sql.query("UPDATE studio.limits SET expires=now() WHERE expires < now()+interval '2 minutes'")
+  const landing = await session()
+  assert.equal(landing.json().auth.restrictedEmail, true)
+  assert.ok(landing.json().auth.providers.includes('github'))
+  assert.ok(!landing.body.toString().includes(email))
+  assert.equal((await post(a, 'code', { email: 'other@example.org' })).statusCode, 403)
+  assert.equal((await post(b, 'verify', { email: 'other@example.org', otp: '111111' })).statusCode, 403)
+  assert.equal((await sql.query('SELECT FROM studio_verification')).rowCount, 0)
+  assert.equal(outbox.length, 0)
+  const sent = await post(a, 'code', { email: email.toUpperCase() })
+  assert.equal(sent.statusCode, 200)
+  assert.deepEqual(sent.json(), { ok: true })
+  assert.equal(outbox.length, 1)
+  assert.equal((await post(b, 'code', { email })).statusCode, 429)
+  await resetMinute()
+  assert.equal((await post(b, 'code', { email })).statusCode, 200)
+  assert.equal(outbox.length, 2)
+  if (outbox[0] !== outbox[1])
+    assert.equal((await post(a, 'verify', { email, otp: outbox[0] })).statusCode, 400)
+  const login = await post(a, 'verify', { email, otp: outbox[1] })
+  assert.equal(login.statusCode, 200)
+  assert.deepEqual(login.json(), { ok: true })
+  const cookie = login.cookies?.find((c) => c.startsWith('__Host-studio.session='))
+  assert.ok(cookie && cookie.includes('Secure') && cookie.includes('HttpOnly'))
+  assert.equal((await session(cookie.split(';')[0])).json().account.email, email)
+  assert.equal((await post(b, 'verify', { email, otp: outbox[1] })).statusCode, 400)
+  await resetMinute()
+  failed = true
+  const rejected = await post(b, 'code', { email })
+  assert.equal(rejected.statusCode, 503)
+  assert.deepEqual(rejected.json(), {
+    error: 'We couldn’t send the code. Please try again in a minute.',
+  })
+  assert.equal((await sql.query('SELECT FROM studio_verification')).rowCount, 0)
+  await resetMinute()
+  const limit = await post(a, 'code', { email })
+  assert.equal(limit.statusCode, 429)
+  assert.match(limit.json().error, /Daily email limit/)
+  assert.ok(limit.json().resetAt > Date.now())
+  assert.equal(outbox.length, 2)
+})

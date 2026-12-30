@@ -6,7 +6,12 @@ import './signin.css'
 
 export const providerNames = { google: 'Google', github: 'GitHub', linkedin: 'LinkedIn' }
 type Provider = keyof typeof providerNames
-export type Methods = { email: boolean; localMail: boolean; providers: Provider[] }
+export type Methods = {
+  email: boolean
+  localMail: boolean
+  restrictedEmail?: boolean
+  providers: Provider[]
+}
 
 export function SignIn({ methods }: { methods: Methods }) {
   const [email, setEmail] = useState('')
@@ -20,16 +25,22 @@ export function SignIn({ methods }: { methods: Methods }) {
         ? 'Sign-in didn’t finish. Please try again or choose another method.'
         : '',
   )
+  const [resendAt, setResendAt] = useState(0)
   const [wait, setWait] = useState(0)
   useEffect(() => {
     document.title = 'Sign in · Udbhavi Studio'
     if (location.search.includes('signin=retry')) history.replaceState(null, '', '/')
   }, [])
   useEffect(() => {
-    if (!wait) return
-    const timer = setTimeout(() => setWait(wait - 1), 1000)
-    return () => clearTimeout(timer)
-  }, [wait])
+    if (!resendAt) return
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000))
+      setWait(seconds)
+      if (!seconds) setResendAt(0)
+    }
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [resendAt])
   async function submit(action: Provider | 'send' | 'verify') {
     if (busy) return
     setBusy(true)
@@ -42,6 +53,7 @@ export function SignIn({ methods }: { methods: Methods }) {
         setSent(true)
         setOtp('')
         setWait(60)
+        setResendAt(Date.now() + 60000)
       } else if (action === 'verify') {
         await api('/auth/verify', { email: email.trim(), otp })
         location.replace('/')
@@ -70,7 +82,8 @@ export function SignIn({ methods }: { methods: Methods }) {
         <p>
           {sent ? (
             <>
-              Enter the six-digit code for <strong>{email}</strong>. It expires in five minutes.
+              Enter the latest six-digit code sent to <strong>{email}</strong>. It expires in five
+              minutes.
             </>
           ) : (
             'Sign in or create your account to start building your résumé.'
@@ -93,11 +106,13 @@ export function SignIn({ methods }: { methods: Methods }) {
               <label>
                 Sign-in code
                 <input
+                  key="otp"
                   autoFocus
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   pattern="[0-9]{6}"
                   required
+                  disabled={busy}
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 />
@@ -106,7 +121,9 @@ export function SignIn({ methods }: { methods: Methods }) {
               <label>
                 Email address
                 <input
+                  key="email"
                   type="email"
+                  disabled={busy}
                   placeholder={methods.localMail ? 'you@example.org' : 'you@example.com'}
                   autoComplete="email"
                   required
@@ -117,6 +134,9 @@ export function SignIn({ methods }: { methods: Methods }) {
               </label>
             )}
             {methods.localMail && !sent && <small>Local testing · Use an @example.org address.</small>}
+            {methods.restrictedEmail && !sent && (
+              <small>Private staging · Use the approved test email.</small>
+            )}
             <button className="primary" disabled={busy}>
               {busy ? <LoaderCircle className="spin" /> : sent ? <ArrowRight /> : <Mail />}
               {sent ? 'Verify and continue' : 'Continue with email'}

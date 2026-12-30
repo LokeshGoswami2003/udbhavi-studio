@@ -55,6 +55,7 @@ const allowed = [
   'SES_FROM',
   'STUDIO_LOCAL_MAIL',
   'AUTH_DAILY_EMAILS',
+  'STUDIO_OTP_RECIPIENT',
   ...['GOOGLE', 'GITHUB', 'LINKEDIN'].flatMap((name) => [name + '_CLIENT_ID', name + '_CLIENT_SECRET']),
   'AI_SHARED_DAILY_CALLS',
   'PUBLIC_ORIGIN',

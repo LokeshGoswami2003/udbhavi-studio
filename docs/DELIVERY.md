@@ -1,5 +1,7 @@
 # GitHub Actions delivery to Lambda
 
+[Current environments and recovery](OPERATIONS.md) · [Sign-in evidence](AUTHENTICATION.md#staging-results) · [Launch order](ROLLOUT.md#implementation-order)
+
 ## Release from GitHub
 
 1. Merge a verified PR into protected `main`. Each push starts [Release Studio](../.github/workflows/release.yml), runs [CI](../.github/workflows/ci.yml) once and automatically deploys the successful build to private staging. Pull requests run CI alone.
@@ -7,11 +9,15 @@
 3. To promote that build, the owner selects **Review deployments → production → Approve and deploy** in the same run. Reject the request to leave production unchanged. If main advances, use the newer run. If the artifacts expire, create a fresh run.
 4. For a retry without another merge, the owner can choose **Run workflow** on `main`. This defaults to staging only. Select **Offer production approval after staging succeeds** to include the production review. Review the [release checklist](RELEASE-CHECKLIST.md) before opening public access.
 
-**Private access** means both sites require their own secret request header. A browser without it gets HTTP 403. Production approval changes the running version and keeps the gate in place. The private targets disable public sign-in, real mail and inference. Keep all test accounts fictional. The access deadline is independent of resource retention and charges.
+**Private access.** Both sites return HTTP 403 to ordinary visitors. Each environment has its own probe header for deployment checks. A probe cannot use sign-in or account linking. Only staging accepts a separate [expiring browser cookie](AUTHENTICATION.md#renew-private-browser-access) for the operator. Production approval keeps the gate in place. Hosted mail and inference remain off. Use fictional résumé content.
 
 ## Setup status on 30 December 2026
 
-Both GitHub environments accept only protected main. Production requires the owner's approval. Temporary AWS sessions passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
+Protected main requires a pull request and a successful, up-to-date GitHub Actions `verify` check. Both GitHub environments accept only protected main. Production requires the owner's approval. Temporary AWS sessions passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
+
+### Private social sign-in on staging
+
+[PR #8](https://github.com/LokeshGoswami2003/udbhavi-studio/pull/8) passed CI and merged as `d97b852`. The [push run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52781927803) deployed version 4 to staging. A separate operator update changed the CloudFront gate and API configuration. The [staging-only run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52783505233) then deployed version 5, passed the post-release checks and skipped production. See the [environment record](OPERATIONS.md#where-the-project-stands) and [provider checks](AUTHENTICATION.md#staging-results).
 
 ### First production promotion
 
@@ -36,8 +42,14 @@ Both private targets passed the access checks. The first staging attempt stopped
 1. The read-only build runs PostgreSQL tests, browser tests, release scanning, dependency audit and Lambda packaging. It outputs the commit, run ID, both package digests and the normalized SQL digest. Both artifacts expire after seven days.
 2. The [delivery job](../.github/workflows/deploy.yml) accepts pushes to protected main and owner-initiated releases there. Both environments receive the same build manifest. Each job checks that the commit still heads main before obtaining credentials. Production also checks that GitHub recorded the owner's approval.
 3. Each environment serializes promotions. The job verifies both packages against the build output, obtains a 30-minute AWS session over OIDC and verifies the account and role. It uses the same GitHub artifacts in each environment. No application dependencies are installed with release permissions.
-4. [Promotion](../infra/delivery/release.py) checks the target stack, schema marker, private gate, versioned buckets, API, anonymous session, denied preview and current site. It stores the packages and recovery manifest in versioned S3 under `builds/<commit>/<run>/<attempt>/`. It publishes code to all three functions, updates their live aliases using revision checks, tests the API, uploads assets with checksums and writes the HTML entry point last. It verifies the live aliases and the served HTML digest. These checks do not exercise actual login, inference or email.
+4. [Promotion](../infra/delivery/release.py) checks the target stack, schema marker, private gate, versioned buckets, API, anonymous session, denied preview and current site. It stores the packages and recovery manifest in versioned S3 under `builds/<commit>/<run>/<attempt>/`. It publishes or reuses versions for the three functions, updates changed live aliases using revision checks, tests the API, uploads assets with checksums and writes the HTML entry point last. It verifies the live aliases and the served HTML digest. These checks do not exercise actual login, inference or email.
 5. On a handled cutover failure the job restores prior aliases and previous versions of overwritten files, probes again and fails the run. A first release creates a private maintenance page for recovery. New unreferenced files can remain. There is no automatic database reversal. A forced runner termination, lost credentials or service outage can interrupt recovery. Stop releases, inspect the saved manifest, restore the recorded aliases and S3 object versions with the operator role, then verify the endpoint before resuming. Never automatically reverse acknowledged edits.
+
+## Configuration changes between releases
+
+A merge deploys packages into the existing infrastructure. GitHub Actions does not apply CloudFormation templates, copy OAuth credentials, run SQL or change public access. The staging [social template](../infra/delivery/social.mjs) pins a Secrets Manager version and includes it and the provider list in the API description. A stack update changes the unpublished API configuration. The live alias stays on its published version until promotion.
+
+When the ZIP digest is unchanged, [release.py](../infra/delivery/release.py) also compares the latest and published descriptions. A changed description triggers publication with code and revision checks. An unrelated settings change without a description change can reuse an old version. Verify the configuration on the live alias after deployment. Renewing just the browser gate does not require publishing API code.
 
 ## Configure trust once
 

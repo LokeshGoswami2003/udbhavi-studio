@@ -2,7 +2,9 @@
 
 30 December 2026 · Staging and production verified privately · Public beta pending
 
-**Current checkpoint.** [Release Studio](DELIVERY.md#first-production-promotion) deployed `96591df` automatically to staging and promoted the same build to production after owner approval. Both environments passed the synthetic HTTP and cleanup checks. Both require a private header and keep public sign-in, mail and Bedrock disabled.
+**Current checkpoint.** The [operations handbook](OPERATIONS.md) tracks the active deployments, owner controls and recovery procedures. Private staging supports social sign-in. Production remains on the first approved build. Both passed synthetic HTTP and cleanup checks. Mail and Bedrock remain off.
+
+**Product goal.** A signed-in applicant should be able to import a résumé, tailor a copy to a vacancy, review the changes, export the PDF and recover the original. The [product plan](PLAN.md) covers the experience. The [showcase](SHOWCASE.md) includes examples and the [release notes](RELEASE-NOTES.md) track milestones.
 
 **Operations.** Keep two persistent environments with separate Neon Free projects. Review the [private access deadline](DELIVERY.md#first-production-promotion) before 29 January 2027. The budget target for light private testing is under US$5 per month across both environments. Actual charges depend on usage and retained resources. There is no hard spending cap. See [public beta cost assumptions](AWS-ROLLOUT.md#public-beta-cost-estimate).
 
@@ -25,21 +27,22 @@ At `441819d`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-
 | Area | Verified baseline | What could stop launch |
 | --- | --- | --- |
 | Editor | The React client gates all workspaces behind sign-in. | Verify session expiry and recovery during editing. |
-| Identity | Google, GitHub and LinkedIn sign-ins reached one local workspace with matching verified email addresses. | Test real provider callbacks, email delivery, recovery and security controls in staging. |
+| Identity | All three methods reached one local workspace. The operator confirmed private staging sign-in. [Staging evidence](AUTHENTICATION.md#staging-results) confirms two saved links. | Verify the LinkedIn link, email delivery, recovery and security controls. |
 | Persistence | Both databases passed four migration checksum checks. Synthetic saves, conflict handling, isolation and explicit cleanup passed. | Rehearse independent backup and restore. Verify scheduled cleanup under load. |
 | AI | [Server adapter](../server/assistant.ts) supports streaming and non-streaming. Default daily limits are 10 personal turns and 50 shared attempts. PostgreSQL records provider-reported token counts and reserves a fixed amount per attempt. | [Sample IAM policy](../infra/bedrock-runtime-policy.example.json) only grants non-streaming invocation. Verify usage against provider billing and review retention before launch. Visual review requires opt-in on PostgreSQL. |
 | Delivery | [CI](../.github/workflows/ci.yml) verifies PRs. [Release Studio](DELIVERY.md#release-from-github) runs CI on main, deploys to staging automatically and waits for owner approval for production. Staging rollback and recovery passed. The same candidate reached both targets in the first continuous delivery run. | Review gate expiry and keep access restricted until launch review. |
 
 ## Implementation order
 
-Keep fixtures synthetic until the [release checks](RELEASE-CHECKLIST.md) for real data pass. The next milestone is hosted sign-in on staging.
+The next milestone is a complete private session from sign-in to an exported PDF. Use a consenting operator and fictional résumé content. The [release checklist](RELEASE-CHECKLIST.md) covers real applicant data and public access.
 
 | Order | Work | Evidence to proceed |
 | --- | --- | --- |
-| 1 · Hosted identity | Configure a stable HTTPS callback origin, provider clients and verified email delivery in restricted staging. | Verify sign-in, linking, expiry, revocation, recovery and deletion across workers. |
-| 2 · Chat and load | Verify streaming through CloudFront and API Gateway with an approved AI budget. Exercise concurrent PDF requests, database wake-up and quota exhaustion. | Measure first response and save times. Confirm cancellation and retry preserve edits and usage. Keep manual editing and export available with AI off. |
-| 3 · Recovery and operations | Rehearse independent database restore, credential rotation and incident response. Check alarms, retention, privacy, security and accessibility. | Record recovery time and data loss. Verify erasure reconciliation and alert delivery. |
-| 4 · Public beta | Review release evidence and make a separate decision to open access. | Check signed-out denial and all advertised providers. Observe five consenting sessions. Aim for four reviewed PDFs within ten minutes, zero lost work and zero unauthorized access. Track cost per completed PDF. |
+| 1 · Private user journey | Confirm LinkedIn reconnects to the same workspace. Use a fictional résumé on desktop and mobile. Import, edit a job-specific copy, undo, export and reopen it. | Check the original is intact, the PDF matches the preview and signing out everywhere revokes another session. Exercise deletion on a disposable account. |
+| 2 · Account recovery | Test [email codes with one verified inbox](AUTHENTICATION.md#private-staging-email-codes). Choose a branded domain and support mailbox for launch later. | Check delivery, expired and replayed codes, recovery, bounce handling and identity collisions. |
+| 3 · Chat and load | Test the coach on a vague request, a correction and a multi-role edit. Check for plain language and invented facts. Verify streaming through CloudFront and API Gateway with an approved AI budget. Exercise concurrent PDF requests, database wake-up and quota exhaustion. | Measure first response and save times. Confirm cancellation and retry preserve edits and usage. Keep manual editing and export available with AI off. |
+| 4 · Recovery and operations | Rehearse independent database restore, credential rotation and incident response. Check alarms, retention, privacy, security and accessibility. | Record recovery time and data loss. Verify erasure reconciliation and alert delivery. |
+| 5 · Public beta | Review release evidence and make a separate decision to open access. | Check signed-out denial and all advertised providers. Observe five consenting sessions. Aim for four reviewed PDFs within ten minutes, zero lost work and zero unauthorized access. Track cost per completed PDF. |
 
 ## Decisions before public access
 
