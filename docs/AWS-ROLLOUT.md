@@ -58,6 +58,8 @@ Publish the entire website build including `reader/`. Serve the OCR worker with 
 
 ### Temporary staging
 
+The [synthetic staging runbook](TEMPORARY-STAGING.md) covers the native CloudFormation template, private artifacts, MFA preflight, short-lived access gate and teardown. This is a restricted operator-run check. Production deployment automation and real provider validation remain separate.
+
 Keep separate provider clients, callback origins, roles, secrets, alert routes and an isolated Neon project with fictional fixtures. Never branch from real production data for tests. Protect staging access, serialize by callback origin and tag each temporary resource with its owner, run and expiry. Reuse stable callback infrastructure only if approved.
 
 Run cold and warm requests, sign-in on one instance and continuation on another, concurrent PDF and chat traffic, database wake-up, interruption and recovery. Record median and p95 first useful chat output, save time, preview latency, errors, memory, connections and cost per completed flow. Test local and shared networks. No production latency or scale guarantee follows from a local run.

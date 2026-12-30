@@ -31,6 +31,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm run check:release
+      - name: Check staging access, expiry and permissions without cloud credentials
+        run: |
+          node infra/staging/check.mjs
+          node --check infra/staging/fixture.mjs
+          python -m compileall -q infra/staging
       - run: npm ci
       - run: npm run check
       - run: npm test
