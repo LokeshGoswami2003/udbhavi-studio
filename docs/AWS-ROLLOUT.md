@@ -14,7 +14,8 @@ Browser → HTTPS → CloudFront (one Studio origin)
                                   └─ Preview Lambda → session check, in-memory PDF → browser
 
 EventBridge Scheduler → Cleanup Lambda → Neon
-GitHub Actions → OIDC → verified web assets, functions and infrastructure
+GitHub Actions → OIDC → versioned packages, website assets and Lambda aliases
+MFA-backed operator → CloudFormation → trust and application infrastructure
 ~~~
 
 Keep one codebase and share validation, authorization, rendering and storage logic. The proposed functions are deployment boundaries. Test these memory settings before choosing production values.
@@ -74,8 +75,7 @@ Before bootstrap, verify root and operator MFA, a tested recovery path and tempo
 | --- | --- | --- |
 | Local engineer | Temporary IAM Identity Center profile for sandbox resources. Fake providers and disposable DB by default. | Production exports, permanent AWS access keys and customer data in development. |
 | PR and test jobs | Read repository content, install dependencies and run isolated services with throwaway credentials. | AWS credentials, OIDC write permission, real user data or production secrets. |
-| Main release publisher | Short-lived OIDC role. Put the release and manifest under a unique build prefix. Record bucket, key, object version and SHA-256. | Runtime secrets, deletion of versions, arbitrary SSM commands or database access. |
-| Environment deployer | Separate staging and production permissions to promote reviewed artifacts and update scoped resources. Restrict role passing. | Secret values, unrestricted IAM edits, arbitrary shell, DB login or inference. |
+| GitHub delivery job | One OIDC role per environment. Upload versioned packages and website assets, publish Lambda code, switch live aliases, read stack outputs and retrieve the dedicated probe token. See [delivery setup](DELIVERY.md#setup-status-on-30-december-2026). | No direct read of the runtime secret, role passing, IAM changes, database migration or infrastructure provisioning. Treat code publishing as privileged because deployed code runs with application permissions. |
 | API Lambda | Read only its runtime secrets, send from the approved SES identity, write sanitized logs and invoke the approved model when enabled. | Schema changes, deployment, migration secrets and administrative Neon access. |
 | Preview and cleanup | Separate execution roles and limited database grants for session validation or expiry respectively. Scheduler can invoke only cleanup. | Model, email, owner-level DB access and unrelated secrets. |
 | Migrator | Isolated one-shot job with reviewed migrations and a dedicated direct connection. | Runtime traffic, mail and model access. |
