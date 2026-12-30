@@ -2,7 +2,7 @@
 
 > **Archived deployment path.** The manual EC2 workflow and the commands below describe a SQLite pilot. Do not use them to deploy the public beta. The existing local backup instructions still apply to local SQLite files.
 
-For the hosted release, follow the [launch order](ROLLOUT.md), [Lambda delivery and rollback plan](AWS-ROLLOUT.md#deployment-and-rollback), [Neon recovery procedure](POSTGRES.md#backup-and-recovery-drill) and [release checklist](RELEASE-CHECKLIST.md). These are plans. The serverless workflow is pending.
+For the hosted release, follow the [launch order](ROLLOUT.md), [Lambda delivery and rollback plan](AWS-ROLLOUT.md#deployment-and-rollback), [Neon recovery procedure](POSTGRES.md#backup-and-recovery-drill) and [release checklist](RELEASE-CHECKLIST.md). The [Lambda delivery runbook](DELIVERY.md) covers the current workflow.
 
 See [credential boundaries](ACCESS.md) for the runtime role example, the separation between deployment and model access, and local setup.
 
@@ -10,7 +10,7 @@ See [credential boundaries](ACCESS.md) for the runtime role example, the separat
 
 [Verify studio](../.github/workflows/ci.yml) runs on pull requests and main pushes. It checks tracked files and configuration names, installs from the lockfile, checks types, tests the API and PDF, builds the client, exercises Chromium, checks shell syntax and audits runtime dependencies. It packages only dist, server, shared and the npm manifests. A second release check inspects the archive paths before upload. Test data is synthetic. The CI job has read-only repository access.
 
-[Deploy studio](../.github/workflows/deploy.yml) is a manual main-branch workflow. It runs the same checks, downloads that run’s verified artifact and obtains a short-lived AWS role session. The release goes to a private S3 prefix. Systems Manager runs a preinstalled activation script on exactly one configured instance. The script verifies the digest, installs locked runtime packages as a non-root user, switches the current symlink, restarts systemd and probes the local server. A failed local health check attempts to switch back to the previous release. A failed external check fails the workflow and requires investigation. A first deployment has no previous release to restore.
+The retired EC2 workflow used a manual main-branch deployment. It runs the same checks, downloads that run’s verified artifact and obtains a short-lived AWS role session. The release goes to a private S3 prefix. Systems Manager runs a preinstalled activation script on exactly one configured instance. The script verifies the digest, installs locked runtime packages as a non-root user, switches the current symlink, restarts systemd and probes the local server. A failed local health check attempts to switch back to the previous release. A failed external check fails the workflow and requires investigation. A first deployment has no previous release to restore.
 
 ## One-time preparation per environment
 

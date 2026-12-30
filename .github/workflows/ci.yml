@@ -3,11 +3,20 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call:
+  workflow_dispatch:
+    inputs:
+      check_identity:
+        description: Test OIDC only (no release)
+        type: choice
+        required: true
+        options: [staging, production]
 permissions:
   contents: read
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch'
+    outputs:
+      manifest: ${{ steps.candidate.outputs.manifest }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -34,6 +43,8 @@ jobs:
       - name: Check staging access, expiry and permissions without cloud credentials
         run: |
           node infra/staging/check.mjs
+          node infra/delivery/check.mjs
+          python -B -m unittest discover -s infra/delivery
           node --check infra/staging/fixture.mjs
           python -m compileall -q infra/staging
       - run: npm ci
@@ -48,6 +59,18 @@ jobs:
       - name: Package verified application
         run: tar -czf studio.tar.gz dist package.json package-lock.json server shared
       - run: npm run check:release -- studio.tar.gz
+      - id: candidate
+        name: Bind both packages and migrations to this build
+        run: |
+          set -euo pipefail
+          candidate=$(python3 -I infra/delivery/release.py manifest)
+          echo "$candidate" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Release candidate'
+            echo '```json'
+            jq . <<< "${candidate#manifest=}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lambda-linux-x64
@@ -60,3 +83,35 @@ jobs:
           path: studio.tar.gz
           retention-days: 7
           if-no-files-found: error
+  staging:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_protected && vars.STUDIO_DELIVERY == 'enabled'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: staging
+      manifest: ${{ needs.verify.outputs.manifest }}
+  production:
+    needs: [verify, staging]
+    if: github.event_name == 'push' && needs.staging.result == 'success' && vars.STUDIO_PRODUCTION == 'enabled'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: production
+      manifest: ${{ needs.verify.outputs.manifest }}
+  identity:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: ${{ inputs.check_identity }}
+      identity_only: true
