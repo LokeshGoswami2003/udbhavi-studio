@@ -49,6 +49,18 @@ python -B infra/staging/run.py clean PRIVATE_DIR FULL_SHA
 
 Check for a completed deletion in CloudFormation, no remaining website or code bucket, no runtime secret or orphaned roles, no remaining staging project and an empty cleanup_failures array. If a stack fails deletion, inspect the failed resources and their actual service state before retrying. Never broaden the target to a name prefix. The runner permanently deletes only its temporary secret. Keep the sanitized run record outside Git.
 
+## Singapore smoke test
+
+On 30 December 2026 the [Linux build of `0ba68d8`](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52716311936) ran with staging infrastructure from `e544ee3`. All 22 HTTP checks returned the expected status. The runner also invoked the cleanup function and confirmed it acquired the sweep lock. The schedule was created successfully. Its recurring invocation was not observed during the short run.
+
+- CloudFront rejected a missing access header. The regional gateway denied direct access. The private site returned its HTML shell.
+- The local test fixture issued two synthetic Better Auth sessions that the hosted API accepted. A successful edit persisted on reread, a stale write returned 409, and a second user received 404 for the first user's project. Hosted sign-in remains untested.
+- The preview function returned PDF bytes and page metadata three times, including after the edit. The API returned a JSON account export. A foreign origin was denied, and both project and preview access returned 401 after logout.
+
+The first authorized health request took 4.42 seconds. The three successful PDF requests took 1.63, 0.76 and 0.61 seconds. The successful save took 0.48 seconds. These are individual client round trips. Measure cold starts, sustained load and latency percentiles separately. Keep the detailed evidence in the private run directory.
+
+CloudFormation reported all 36 resources deleted. A separate check confirmed removal of the distribution, gateway, functions, roles, log groups, both buckets, runtime secret and Neon project. The runner recorded no cleanup failures.
+
 ## Limits
 
 Before a public beta, verify real OAuth and SES, the on-device OCR worker policy on the CDN, incremental chat and cancellation with a separately approved inference budget, throttling under concurrency, restore and rollback, automatic expiry during operator loss, billing and an independent hosted cleanup backstop. See the [release checklist](RELEASE-CHECKLIST.md). This procedure does not create production resources or authorize production traffic.

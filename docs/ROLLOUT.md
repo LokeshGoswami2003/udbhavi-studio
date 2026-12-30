@@ -4,7 +4,7 @@
 
 **Decision.** Use AWS Lambda for application compute and Neon Free PostgreSQL for hosted data. This replaces the EC2 and private Multi-AZ RDS proposal. Keep temporary staging and GitHub Actions. The goal is low idle cost. Neon Free has hard limits and no contracted uptime guarantee. A single-digit monthly infrastructure bill is a target for a lightly used beta, excluding AI and other [variable costs](AWS-ROLLOUT.md#public-beta-cost-estimate).
 
-**Current checkpoint.** Local Studio uses Better Auth with Neon PostgreSQL. Real Google, GitHub and LinkedIn sign-ins reached one workspace through matching verified email addresses. Email codes have only been exercised with a test mailbox. Hosted callbacks, real email delivery, recovery, privacy review and staging remain open.
+**Current checkpoint.** The [first restricted staging run](TEMPORARY-STAGING.md#singapore-smoke-test) passed with synthetic accounts on AWS and Neon. Real Google, GitHub and LinkedIn sign-ins reached one workspace locally through matching verified email addresses. Hosted callbacks, real email delivery, live AI streaming, recovery, privacy review and load testing remain open.
 
 ## What we should ship
 

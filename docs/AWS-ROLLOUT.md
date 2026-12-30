@@ -1,6 +1,6 @@
 # Serverless architecture and delivery
 
-[Launch plan](ROLLOUT.md) · 30 December 2026 · Local Lambda implementation, hosted validation pending
+[Launch plan](ROLLOUT.md) · 30 December 2026 · [Synthetic staging passed](TEMPORARY-STAGING.md#singapore-smoke-test) · Production validation pending
 
 AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) targets the legacy EC2 pilot and lacks the PostgreSQL migration and runtime configuration. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
