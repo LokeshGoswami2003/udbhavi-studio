@@ -1,6 +1,6 @@
 # Serverless architecture and delivery
 
-[Launch plan](ROLLOUT.md) · 30 December 2026 · Local Lambda implementation, hosted validation pending
+[Launch plan](ROLLOUT.md) · 30 December 2026 · [Synthetic staging passed](TEMPORARY-STAGING.md#singapore-smoke-test) · Production validation pending
 
 AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) targets the legacy EC2 pilot and lacks the PostgreSQL migration and runtime configuration. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
@@ -57,6 +57,8 @@ Publish the entire website build including `reader/`. Serve the OCR worker with 
 6. **Capacity.** Set per-function concurrency limits against measured Neon connection, CPU and memory headroom. Throttle expensive routes and signup independently. A preview surge must leave room for sign-in and saving. Show a retry time during overload. Test a stalled database and multiple users sharing one IP.
 
 ### Temporary staging
+
+The [synthetic staging runbook](TEMPORARY-STAGING.md) covers the native CloudFormation template, private artifacts, MFA preflight, short-lived access gate and teardown. This is a restricted operator-run check. Production deployment automation and real provider validation remain separate.
 
 Keep separate provider clients, callback origins, roles, secrets, alert routes and an isolated Neon project with fictional fixtures. Never branch from real production data for tests. Protect staging access, serialize by callback origin and tag each temporary resource with its owner, run and expiry. Reuse stable callback infrastructure only if approved.
 

@@ -33,3 +33,5 @@ playwright-report/
 
 .neon
 *.dump
+__pycache__/
+.ruff_cache/
