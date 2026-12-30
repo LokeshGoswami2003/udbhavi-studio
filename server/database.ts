@@ -32,7 +32,10 @@ export function connection(value: string | undefined, direct = false) {
     database: decodeURIComponent(url.pathname.slice(1)),
     ssl: local ? false : { rejectUnauthorized: true },
     enableChannelBinding: !local,
-    max: direct ? 1 : 3,
+    // One invocation per Lambda environment. Avoid pinning idle connections
+    // across freezes and allow the runtime to finish with an idle pool.
+    max: direct || process.env.AWS_LAMBDA_FUNCTION_NAME ? 1 : 3,
+    allowExitOnIdle: !!process.env.AWS_LAMBDA_FUNCTION_NAME,
     idleTimeoutMillis: 15000,
     connectionTimeoutMillis: 8000,
     maxLifetimeSeconds: 300,

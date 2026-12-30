@@ -15,8 +15,8 @@ Use the local app and AWS SDK credential resolution. No additional Bedrock API k
 
 | Environment | Where configuration lives | Where credentials come from |
 | --- | --- | --- |
-| Local | Git-ignored .env with ENABLE_BEDROCK, AWS_REGION and BEDROCK_MODEL_ID. Optional AWS_PROFILE selects a named profile. | AWS SDK on the server resolves the signed-in profile. Prefer temporary credentials from IAM Identity Center. Never add access keys or a Bedrock token to .env or a VITE_ variable. |
-| Pull request and main CI | Synthetic test data, disposable PostgreSQL 17 and in-memory SQLite. | No AWS access is needed. The build has read-only repository access. |
+| Local | Git-ignored .env with ENABLE_BEDROCK, BEDROCK_REGION and BEDROCK_MODEL_ID. Optional AWS_PROFILE selects a named profile. | AWS SDK on the server resolves the signed-in profile. Prefer temporary credentials from IAM Identity Center. Never add access keys or a Bedrock token to .env or a VITE_ variable. |
+| Pull request and main CI | Synthetic test data, disposable PostgreSQL 17 and simulated Lambda requests. | No AWS access is needed. The build has read-only repository access. |
 | Legacy manual release job | GitHub environment variables AWS_DEPLOY_ROLE, RELEASE_BUCKET, INSTANCE_ID and STUDIO_ORIGIN. These are identifiers, not passwords. | Short-lived AWS role session from GitHub OIDC. Scope trust to the repository and environment. The deploy role does not need model access. |
 | Legacy EC2 pilot only | Root-owned /etc/studio.env contains non-secret settings. Use PUBLIC_ORIGIN for HTTPS cookies. | The EC2 instance role can invoke only the intended model profile and fetch the correct release. Keep model access off until tested in staging. Store future OAuth client secrets outside Git and the browser in a managed secret store. |
 

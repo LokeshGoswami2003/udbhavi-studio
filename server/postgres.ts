@@ -393,6 +393,34 @@ export function openPostgres(url: string) {
       })
       return lease
     },
+    // Stop can reach a different instance, even before claim(). Serialize with
+    // claim and commit on the owner. A stopped ID cannot be reclaimed by a
+    // delayed POST. Ordinary transport interruptions remain retryable.
+    async stop(owner: string, project: string, thread: string, turn: string, token: string) {
+      return tx(async (c) => {
+        await lock(c, owner, token)
+        const { rowCount } = await c.query(
+          `INSERT INTO studio.turns(owner,id,request_hash,project,thread,expires,state,lease)
+ SELECT $1,$2,'stopped',p.id,$4::uuid,now(),'interrupted',$5
+ FROM studio.projects p WHERE p.id=$3 AND p.owner=$1
+ AND EXISTS (SELECT FROM jsonb_array_elements(p.body->'threads') t WHERE t->>'id'=$4::uuid::text)
+ ON CONFLICT(owner,id) DO UPDATE SET state='interrupted',request_hash='stopped'
+ WHERE studio.turns.project=excluded.project AND studio.turns.thread=excluded.thread
+ AND studio.turns.state<>'complete'`,
+          [owner, turn, project, thread, randomUUID()],
+        )
+        if (!rowCount) throw changed()
+      })
+    },
+    async pending(owner: string, turn: string, lease: string) {
+      return !!(
+        await read(
+          `SELECT FROM studio.turns WHERE owner=$1 AND id=$2 AND lease=$3
+         AND state='pending' AND expires>clock_timestamp()`,
+          [owner, turn, lease],
+        )
+      ).rowCount
+    },
     async interrupt(owner: string, turn: string, lease: string) {
       await pool.query(
         `UPDATE studio.turns SET state='interrupted' WHERE owner=$1 AND id=$2 AND lease=$3 AND state='pending'`,
