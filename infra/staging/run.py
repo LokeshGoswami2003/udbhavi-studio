@@ -116,6 +116,13 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def schedule_end(expiry):
+    # CloudFormation's Scheduler resource requires an explicit millisecond field.
+    return (
+        expiry.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
+
+
 class Stage:
     def __init__(self, args):
         self.args = args
@@ -228,7 +235,7 @@ class Stage:
 
     def provision(self):
         expiry = dt.datetime.now(UTC) + dt.timedelta(minutes=75)
-        end = expiry.strftime("%Y-%m-%dT%H:%M:%SZ")
+        end = schedule_end(expiry)
         rid = secrets.token_hex(8)
         self.record(
             stack=self.name,

@@ -3,6 +3,10 @@ import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 import { template } from './template.mjs'
 const r = template.Resources
+const end = new RegExp('^' + template.Parameters.ScheduleEnd.AllowedPattern + '$')
+assert.equal(r.ExpiryBatch.Properties.EndDate.Ref, 'ScheduleEnd')
+assert.ok(end.test('2026-12-30T12:00:00.000Z'))
+assert.ok(!end.test('2026-12-30T12:00:00Z'))
 const dist = r.Edge.Properties.DistributionConfig
 const token = 'b'.repeat(64)
 const digest = createHash('sha256').update(token).digest('hex')

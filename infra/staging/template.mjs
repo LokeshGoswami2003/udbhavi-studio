@@ -18,7 +18,7 @@ const Parameters = {
   CodeVersion: string('[a-zA-Z0-9._-]+'),
   GateDigest: string('[a-f0-9]{64}'),
   Expires: string('[0-9]{13}'),
-  ScheduleEnd: string('[0-9-]+T[0-9:]+Z'),
+  ScheduleEnd: string('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z'),
 }
 // The runner creates this temporary secret before staging. CloudFormation
 // resolves each field separately. No function can call Secrets Manager.

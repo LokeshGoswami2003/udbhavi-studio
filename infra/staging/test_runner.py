@@ -1,5 +1,6 @@
 """No AWS or Neon access. Verify fail-closed and retry behavior."""
 
+import datetime as dt
 import json
 import pathlib
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from run import REGION, Stage
+from run import REGION, Stage, schedule_end
 
 
 class StagingSafety(unittest.TestCase):
@@ -30,6 +31,14 @@ class StagingSafety(unittest.TestCase):
             commit=s.args.revision,
             run="b" * 16,
             org="test",
+        )
+
+    def test_scheduler_requires_utc_milliseconds_even_on_whole_seconds(self):
+        instant = dt.datetime.fromisoformat("2026-12-30T17:30:00+05:30")
+        self.assertEqual(schedule_end(instant), "2026-12-30T12:00:00.000Z")
+        self.assertEqual(
+            schedule_end(instant.replace(microsecond=123456)),
+            "2026-12-30T12:00:00.123Z",
         )
 
     @patch("run.boto3.Session")
