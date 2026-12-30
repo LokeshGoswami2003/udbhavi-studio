@@ -3,7 +3,7 @@ import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { useRef, useState } from 'react'
 import {
   ArrowRight, BriefcaseBusiness, Check, ChevronRight, CloudUpload, Ellipsis, FileText, LayoutTemplate,
-  LoaderCircle, MessageCircle, NotebookPen, Plus, Search, Upload, UserRound, X,
+  LoaderCircle, MessageCircle, NotebookPen, Plus, Search, Upload, X,
 } from 'lucide-react'
 import { demoEdit, sample, type ProjectSummary, type Session } from '../shared/resume.ts'
 import { Mark } from './components.tsx'
@@ -15,7 +15,7 @@ type StartActions = {
   busy: boolean
 }
 
-function Wordmark() {
+export function Wordmark() {
   return <div className="brand" translate="no"><Mark size={32} /><span>Udbhavi</span></div>
 }
 
@@ -60,11 +60,11 @@ function Example({ kimi }: { kimi: boolean }) {
   </div>
 }
 
-export function Welcome({ notes, upload, scratch, sample: explore, login, browse, busy, begin, paste }: StartActions & {
+export function Welcome({ notes, upload, scratch, sample: explore, account, browse, busy, begin, paste }: StartActions & {
   begin: (text: string, job?: string) => void
   paste: (text: string) => void
   sample: () => void
-  login: () => void
+  account: () => void
   browse: () => void
 }) {
   const [message, type] = useState('')
@@ -102,7 +102,7 @@ export function Welcome({ notes, upload, scratch, sample: explore, login, browse
         <Wordmark />
         <span className="grow" />
         <button className="try-example" disabled={busy} onClick={explore}>Explore sample</button>
-        <button className="outline" disabled={busy} onClick={login}>Sign in</button>
+        <button className="outline" disabled={busy} onClick={account}>Account</button>
       </div>
       <div className="landing-grid">
         <div className="landing-copy">
@@ -304,9 +304,8 @@ export function Dashboard({ session, current, account, open, scratch, upload, no
     <div className="home-bar">
       <Wordmark />
       <span className="grow" />
-      {!session.account && <button className="quiet guest-save" disabled={busy} onClick={account}>Keep my work</button>}
       <button className="avatar" aria-label="Account" title="Account" onClick={account} disabled={busy}>
-        {session.account ? session.account.name.slice(0,1).toUpperCase() : <UserRound />}
+        {session.account.name.slice(0,1).toUpperCase()}
       </button>
     </div>
     <div className="library-content">
@@ -335,7 +334,6 @@ export function Dashboard({ session, current, account, open, scratch, upload, no
       </div>
       {!first && <ProjectList projects={session.projects} open={open} busy={busy} manage={manage} review={review} jobCopy={jobCopy}/>}
       {first && <p className="empty-library">Your first résumé will appear here. Start a new résumé or drop a file anywhere on this page.</p>}
-      {!session.account && <p className="guest-copy">You can access your work in this browser for seven days. <button onClick={account}>Save it to an account</button></p>}
     </div>
   </div>
 }

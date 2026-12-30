@@ -15,7 +15,7 @@ const sourceFiles = execFileSync(
   .split('\0')
   .filter(Boolean)
 const blocked =
-  /(^|\/)(\.aws|\.data|\.env(?:\..*)?|id_rsa|id_ed25519)(\/|$)|\.(?:pdf|docx|sqlite(?:-wal|-shm)?|db|pem|key|pfx|log|tex)$/i
+  /(^|\/)(\.neon|\.aws|\.data|\.env(?:\..*)?|id_rsa|id_ed25519)(\/|$)|\.(?:dump|pdf|docx|sqlite(?:-wal|-shm)?|db|pem|key|pfx|log|tex)$/i
 const findings = new Set()
 for (const name of sourceFiles) {
   if (name !== '.env.example' && blocked.test(name)) {
@@ -25,6 +25,8 @@ for (const name of sourceFiles) {
   if (!existsSync(name) || /\.(png|webp|jpg|ttf|gz|tgz|zip)$/i.test(name) || !lstatSync(name).isFile())
     continue
   const value = readFileSync(name, 'utf8')
+  if (/postgres(?:ql)?:\/\/[^\s/]+:[^\s@/]+@[^\s/]*\.neon\.tech/i.test(value))
+    findings.add('Potential database credential in source')
   if (
     /(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|sk-(?:proj-)?[A-Za-z0-9_-]{36,}/.test(
       value,
@@ -35,13 +37,23 @@ for (const name of sourceFiles) {
 const allowed = [
   'PORT',
   'DATA_DIR',
+  'DATABASE_URL',
+  'DIRECT_DATABASE_URL',
+  'AI_PRICE_REVISION',
+  'AI_ATTEMPT_MICROS',
+  'AI_DAILY_MICROS',
   'AWS_REGION',
   'AWS_PROFILE',
   'BEDROCK_MODEL_ID',
   'ENABLE_BEDROCK',
   'KIMI_VISUAL_REVIEW',
   'STUDIO_TIMINGS',
-  'AI_UNLIMITED_USER_IDS',
+  'BETTER_AUTH_SECRET',
+  'SES_REGION',
+  'SES_FROM',
+  'STUDIO_LOCAL_MAIL',
+  'AUTH_DAILY_EMAILS',
+  ...['GOOGLE', 'GITHUB', 'LINKEDIN'].flatMap((name) => [name + '_CLIENT_ID', name + '_CLIENT_SECRET']),
   'AI_SHARED_DAILY_CALLS',
   'PUBLIC_ORIGIN',
 ]
@@ -78,13 +90,18 @@ if (archive) {
     if (!assets.size) findings.add('Missing browser assets in the release entry point')
     // During packaging also cover lazy imports, fonts and the PDF worker,
     // which are not all linked from index.html.
-    if (existsSync('dist/assets') && existsSync('dist/index.html') && readFileSync('dist/index.html', 'utf8') === html) {
+    if (
+      existsSync('dist/assets') &&
+      existsSync('dist/index.html') &&
+      readFileSync('dist/index.html', 'utf8') === html
+    ) {
       for (const name of readdirSync('dist/assets')) assets.add('dist/assets/' + name)
     }
   }
   for (const name of [
-    ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.ts$/.test(name) && existsSync(name)),
-    ...sourceFiles.filter((name) => name.startsWith('public/') && existsSync(name))
+    ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.(ts|sql)$/.test(name) && existsSync(name)),
+    ...sourceFiles
+      .filter((name) => name.startsWith('public/') && existsSync(name))
       .map((name) => name.replace(/^public\//, 'dist/')),
     ...assets,
     'dist/index.html',

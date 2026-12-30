@@ -473,6 +473,8 @@ function quantities(text: string) {
 
 function stemWord(word: string) {
   if (word === 'internship' || word === 'internships') return 'intern'
+  // The generic -er rule otherwise splits "volunteer" from "volunteered".
+  if (/^volunteer(?:s|ed|ing)?$/.test(word)) return 'volunteer'
   if (word.length < 4 || /[+#]/.test(word)) return word
   return word
     .replace(/(?:ation|ition|ization|isation|ment|ness|ance|ence|ings?|ers?|ors?|ies|ied|ed|es|s)$/, (suffix) =>

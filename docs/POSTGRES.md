@@ -1,8 +1,41 @@
 # Neon PostgreSQL and data migration
 
-[Launch plan](ROLLOUT.md) · Phase 1 · Implementation pending
+[Launch plan](ROLLOUT.md) · Phase 1 · Neon development verification
 
-Use Neon Free PostgreSQL for hosted Studio. Local development still runs on SQLite. Start with disposable PostgreSQL for development and CI so database work can proceed without cloud credentials. Lambda must never open a local SQLite file. A missing connection must stop hosted writes and preserve the browser draft.
+Studio requires PostgreSQL 17 for development and hosted environments. Starting on PostgreSQL creates no copy of an existing local workspace.
+
+### Development verification, 30 December 2026
+
+The local Express server used a dedicated Neon Free development project in Singapore with PostgreSQL 17.12. All three migrations ran twice on the direct endpoint. The pooled application login and the cleanup login passed separate permission checks. Only synthetic data was used.
+
+Four one-page résumés were saved and exported. Checks covered guest signup, transfer consent, cross-owner denial, stale updates, archive contents, browser reload, streaming chat, duplicate delivery, Undo and Redo. The usage ledger recorded five provider attempts, including draft repairs. The repeated chat request added no attempt.
+
+After an explicit development compute suspension, process health and the anonymous welcome request left the compute idle. The first authenticated project read took 1.665 seconds. Two subsequent reads took 390 and 397 ms. All three returned the same saved project. These are individual measurements from a local server. Repeat under staging traffic with Lambda and verify natural idle suspension, backups and account recovery before launch.
+
+## Run locally
+
+Install dependencies with `npm ci` on Node 24.11 or later. Use a dedicated empty PostgreSQL 17 database and three distinct roles. The migration role owns the database. Create two ordinary login roles named `studio_api` and `studio_cleanup` without memberships, ownership, elevated privileges or permission to bypass row security. Provision passwords outside the repository. The migration revokes public creation in the public schema, so use a database dedicated to Studio.
+
+| Process | Connection supplied to that process | Command |
+| --- | --- | --- |
+| Schema owner | `DIRECT_DATABASE_URL` with the direct endpoint | `npm run db:migrate`, then `npm run db:grants -- studio_api studio_cleanup` |
+| API | `DATABASE_URL` with the API login | `npm run dev` or `npm run build` followed by `npm start` |
+| Expiry job | `DATABASE_URL` with the cleanup login | `npm run db:cleanup` once per scheduled invocation |
+
+Use a loopback URL such as `postgresql://studio_api@127.0.0.1:5432/studio` locally, with credentials set for your server. Supply the direct URL only to the two admin commands. On Neon use pooled URLs for the API and worker. Keep credentials out of command history and committed files. The [connection factory](../server/database.ts) verifies remote TLS, limits each runtime pool to three connections and retires idle clients after 15 seconds. The API runs no migrations at startup. Apply reviewed migrations in order and rerun grants before starting a new version. Never edit an applied file. Append its successor to the migration list.
+
+Set up [Better Auth](AUTHENTICATION.md#configure-the-server) before running Studio. Missing PostgreSQL configuration stops startup.
+
+### Idle behavior and limits
+
+- Health and a signed-out session check do no SQL work. The first verified session creates the workspace. The dashboard has no polling timer.
+- The [cleanup worker](../server/cleanup.ts) expires batches of up to 500 sessions, verification records, rate-limit keys and opening markers per table. Schedule it separately. Expiry is enforced on access even between sweeps.
+- PostgreSQL requires `ENABLE_BEDROCK=true`, a nonempty `AI_PRICE_REVISION`, and positive integer `AI_ATTEMPT_MICROS` and `AI_DAILY_MICROS` to enable the model. Set both money values in millionths of the same currency. Use a conservative upper bound per provider attempt, including images. The ledger reserves that fixed amount on each attempt, including retries. Personal refunds leave the shared reservation in place. Visual review requires explicit opt-in on PostgreSQL.
+- The [attempt migration](../server/003-attempts.sql) adds provider outcome and reported input and output tokens. Missing counts stay null. A missing receipt leaves the entire reservation in place. Reconcile estimates against real billing before launch.
+
+### Test without cloud access
+
+Set `TEST_DATABASE_URL` in the test process environment to a **disposable loopback** PostgreSQL 17 admin connection with permission to create databases and roles. Never use staging or production. Run `npm run check`, `npm test`, `npm run build` and `npm run test:e2e`. The [CI workflow](../.github/workflows/ci.yml) provides an isolated service. Each database fixture creates a random database, applies migrations and drops it on teardown. Workspace browser tests use a restricted login. All integration and browser tests require the test URL.
 
 ## Target configuration
 
@@ -18,7 +51,7 @@ Use Neon Free PostgreSQL for hosted Studio. Local development still runs on SQLi
 
 | Limit per project | What to measure and how to respond |
 | --- | --- |
-| 100 CU-hours per month | At 0.25 CU this covers 400 active hours. The database sleeps after five idle minutes. Avoid frequent SQL health checks, guest creation on page views and minute-by-minute cleanup. Test the first save after sleep. |
+| 100 CU-hours per month | At 0.25 CU this covers 400 active hours. The database sleeps after five idle minutes. Avoid frequent SQL health checks, workspace creation on page views and minute-by-minute cleanup. Test the first save after sleep. |
 | 1 GB PostgreSQL storage | Measure projects, threads, full snapshots, indexes and auth records. New writes needing space can fail. Preserve Undo and exports. Never silently prune history to fit. |
 | 5 GB public egress per month | Track bytes returned to the API including versions, archives and backups. Page lists and read only necessary columns. Avoid downloading all project bodies for summaries. |
 | Instant restore up to six hours or 1 GB of changes, whichever comes first | Test actual recoverable history. Keep separately protected backups and a deletion ledger. |
@@ -27,33 +60,22 @@ Compute or transfer exhaustion can suspend access until renewal or upgrade. Aler
 
 ## First implementation checkpoint
 
-1. Add tests for existing ownership, guest expiry, version and usage behavior before moving SQL. Isolate all application calls behind the same asynchronous contract.
-2. Add the initial schema and migration runner. Test both clean installation and upgrade from the previous fixture schema when available. Keep the app buildable throughout.
-3. Run against a disposable PostgreSQL service in GitHub Actions. Exercise concurrent saves across separate clients, duplicate turns, a failed snapshot rollback, quota contention, competing transfers, guest cleanup and export isolation. Verify full document and history fidelity after reopening.
-4. Demonstrate a local end-to-end edit, reload, Undo and PDF export without AWS access. Move to [authentication](AUTHENTICATION.md) after these pass. Check Neon pooling and wake-up behavior in approved staging.
+1. The member flow checks verified ownership, revocation, stale saves and snapshots.
+2. The PostgreSQL suite checks clean installation, upgrades, migration checksums, competing writers, duplicate turns, snapshot rollback, quota contention, concurrent first sign-ins, cleanup, export isolation and reconnects.
+3. The workspace browser suite covers editing, reload, Undo and PDF export without AWS access. Confirm the same checks on GitHub Actions before promotion.
+4. Validate [live authentication providers](AUTHENTICATION.md) in staging. Check Neon pooling and wake-up behavior in approved staging.
 
 ## Code and schema work
 
-The current [store](../server/store.ts#L40) opens synchronous SQLite. [API handlers](../server/app.ts#L221) run additional SQL directly. Add an asynchronous storage interface before porting queries. Use a common contract suite during the transition. Decide whether to keep the local SQLite adapter before removing support. Move session lookup, guest creation, dashboard, archive, health, deletion, history, version restore, quota and cleanup behind it. Remove direct `store.db` use from request handlers and [process shutdown](../server/index.ts).
-
-| Current state | Proposed hosted representation | Invariant |
-| --- | --- | --- |
-| `users` with optional email and scrypt material | `owners` with stable UUID, explicit kind, status, expiry and unique nullable auth-user reference. Separate library user, account, session and verification tables. | One member per auth user. Deleting a provider link can never cascade into deleting a résumé. |
-| `sessions` | Separate expiring guest token digests and revocable library member sessions. Include pending handoff and purpose-limited verification records. | Guest cleanup tests kind and expiry under lock. Never infer ownership from email. |
-| `projects` text JSON | UUID, owner FK, title, JSONB body with résumé and threads, independent integer `revision`, `updated_at` and optional copy-turn ID. | Owner index on `(owner_id, updated_at DESC, id)`. One copy per owner and copy-turn ID. Retain existing project, message and thread IDs. |
-| `versions` | Project FK, version, reason, timestamp and immutable résumé JSONB. Primary key `(project_id, version)`. | Snapshot and visible save commit together. Undo creates a new version. Owner-check through the project. |
-| `usage` and `daily_attempts` | Preserve personal turns and global attempts by UTC day. Add reservation IDs, outcome, token units, price revision and actual/estimated cost. | No duplicate charges on a known completed turn. Aggregate spend survives deletion. No prompt or résumé data in usage rows. |
-| Process memory | Database-backed turn claims, shared auth/abuse limits and expiring handoffs. Keep the render queue and layout cache disposable. | A restart cannot grant quota, duplicate a copy or strand a lock. |
-
-Keep threads in JSONB initially to avoid changing the product model during cutover. Replace SQLite `json_each`, `json_extract`, `rowid`, positional bindings and `BEGIN IMMEDIATE` explicitly. Convert epoch milliseconds to UTC timestamps, mapping back to existing wire types. Validate nested schemas and preserved order. Compare decoded values, never JSON key order. Add explicit fields for sample status, with a parity test for an edited sample. Track row size and split messages out later if measured write amplification warrants it.
+[Migration 004](../server/004-members.sql) adds the Better Auth user, account, session and verification tables. It retires the password bridge and removes the secondary workspace from row security. It disables prior owners without a verified binding, preserving their projects, versions and owner IDs. Do not attach a prior workspace by matching its email. Review any authorized import separately. The restricted runtime role cannot read retired identity metadata.
 
 ## Write rules
 
 - **Each mutation** checks the authenticated owner and the expected row revision on the server. Use `UPDATE … WHERE id = $1 AND owner_id = $2 AND revision = $3 RETURNING revision` with `revision = revision + 1`. A missing or foreign project returns 404. A known stale owned revision returns 409 with the current recovery UI. A rename, chat, skip or proposal also bumps the row revision. Only a new résumé snapshot advances the user-visible version. The existing [whole-body check](../server/store.ts#L176) catches both kinds of writes.
-- **One transaction, one checked-out client** for each save plus snapshot, copy, transfer or reservation. Always roll back and release on error. [node-postgres transaction guidance](https://node-postgres.com/features/transactions). For create/transfer lock affected owners in stable order, revalidate session and consent, recount against the 30-project cap, move projects and consume the one-use claim. Keep library session rotation after commit idempotent. A broken return must resume the same completed transfer.
+- **One transaction per write** locks the active member and session, sets the transaction-local owner and checks the revision before saving.
 - **Long model work** reserves a unique owner and turn key, request digest and expiring lease before calling AWS. Return the stored result on an exact replay. Reject reused keys with different input. Release locks before inference, email or rendering. Recheck session, lease and project revision before applying. A crash after an ambiguous provider call must surface a recoverable status without automatically billing again.
 - **Quota changes** need awaited operations through [modelTurn.ts](../server/modelTurn.ts#L11), [app.ts](../server/app.ts#L348) and the orchestrator. Lock shared then personal counters consistently. Atomically reserve a conservative cost bound for each provider attempt, including retries. Use idempotent refunds for eligible personal turns only. Reconcile actual usage when available. Fail closed on unknown budget state.
-- **Archive and cleanup** page through actual version rows in stable order, including gaps. Use a bounded consistent snapshot or restart on revision change. Avoid holding a database connection across a slow download. Run idempotent scheduled sweeps with a single elected worker, monitor oldest expired item and ensure a second worker cannot delete a newly upgraded guest. Add retention, consent and deletion jobs from [privacy](PRIVACY.md).
+- **Archive and cleanup** page through actual version rows in stable order, including gaps. Use a bounded consistent snapshot or restart on revision change. Avoid holding a database connection across a slow download. Run idempotent scheduled sweeps with a single elected worker, monitor oldest expired item. Add retention, consent and deletion jobs from [privacy](PRIVACY.md).
 - **Tenant separation** stays in every query, including export, PDF, history and changes. Add [row-level security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for owner-bound tables as defence in depth where feasible. Use non-owner runtime roles and transaction-local identity on the same client. Test pooled connection reuse across users, no identity, worker access and cascades. Never use a global mutable owner variable.
 
 ## Existing data

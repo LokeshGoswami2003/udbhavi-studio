@@ -2,7 +2,7 @@
 
 [Launch plan](ROLLOUT.md) · 30 December 2026 · Engineering proposal for review
 
-**Do not publish this file as a privacy policy or a compliance claim.** The public beta will allow self-service access. An Indian operator serving adults in India remains a working assumption. Decide whether to limit access by territory or expand the legal review before opening registration. Apply eligibility controls to guests as well as members. Confirm the actual operator, locations, eligible audience, provider terms and legal bases with qualified counsel before accepting real résumés. Recheck official changes at launch. A free service still processes personal information.
+**Do not publish this file as a privacy policy or a compliance claim.** The public beta will allow self-service access. An Indian operator serving adults in India remains a working assumption. Decide whether to limit access by territory or expand the legal review before opening registration. Check eligibility before registration. Confirm the actual operator, locations, eligible audience, provider terms and legal bases with qualified counsel before accepting real résumés. Recheck official changes at launch. A free service still processes personal information.
 
 ## Which requirements to address
 
@@ -18,7 +18,7 @@
 
 ## Hosted data locations
 
-The proposed setup stores guest and member projects, versions, chats, session records and authentication data in Neon PostgreSQL in Singapore. API and PDF Lambdas would also process drafts there. The Neon Free endpoint uses the public network with verified TLS. The proposed Bedrock client calls Mumbai under the India profile. CloudFront, login providers, email, monitoring, backups and support each have their own processing locations.
+The proposed setup stores member projects, versions, chats, session records and authentication data in Neon PostgreSQL in Singapore. API and PDF Lambdas would also process drafts there. The Neon Free endpoint uses the public network with verified TLS. The proposed Bedrock client calls Mumbai under the India profile. CloudFront, login providers, email, monitoring, backups and support each have their own processing locations.
 
 Before real uploads, confirm locations and terms with each provider, review cross-border processing for the intended audience and record the decision privately. Cover backups, subprocessors, retention, incident handling and deletion. Update notices before import, sign-in and AI use. If India-only storage is required, revisit Neon before launch. Keep user responses out of shared caches and redact callback queries and bodies at every layer.
 
@@ -26,7 +26,7 @@ Before real uploads, confirm locations and terms with each provider, review cros
 
 | User action | What happens in the current app | Required control |
 | --- | --- | --- |
-| Visit and edit | [Session startup](../server/app.ts#L206) creates a server-side guest and sample. Cookies identify sessions. [Failed prompts](../client/recovery.ts) can persist in session storage. Some preferences persist in local storage. | Explain guest expiry and shared-device risk. Offer **Clear guest work**. Scope personal choices to the account. Clear drafts and caches on sign-out, expiry, account switch and deletion across tabs. |
+| Visit and edit | The initial signed-out check returns sign-in methods. A verified account opens a persistent workspace. | Explain account storage, deletion and processing before collection. |
 | Import and preview | Original PDF, DOCX or text parsing and OCR start in the browser. Even **unsaved** fields go to the server for PDF rendering. [Layout cache](../server/renderQueue.ts#L6) keeps an owner-specific digest and layout for up to two minutes. | Explain before the first real preview. No durable raw upload. No PDF or body capture in logs, error reporting, proxy caches, swap or crash dumps. Serve sensitive responses with no-store. |
 | Save, tailor or restore | Projects include résumé fields, links, threads, jobs, goals and drafts. [Versions](../server/store.ts#L158) retain snapshots. Job copies and continued chats can carry content forward. Detaching a job leaves past messages. | Make copy and deletion boundaries clear. Deleting a chat does not erase résumé history or other copies. Offer deletion of the final project and all data. Preserve history in export. |
 | Use chat | [Chat context](../server/assistant.ts#L356) omits dedicated name, contact and entry URL fields. Relevant résumé entries, supplied message, recent conversation, job, goal, selections and measurements can still identify the person. | Require an informed choice before the first model call. Keep normal editing available if declined. Apply the same rules to retries, follow-ups and automatic tools. |
@@ -45,7 +45,7 @@ These are **product defaults pending legal sign-off**. Map every category to the
 | Category | Proposed ordinary lifecycle |
 | --- | --- |
 | OTP, OAuth state, return draft | Code expires in five minutes. State and an optional encrypted return draft expire within ten. Consume once, purge expired material and test abandonment. |
-| Guest data | Seven-day absolute guest lifetime with earlier clear-on-request. Delete expired guest work in batches with an alert if cleanup falls behind. |
+| Sign-in records | Expire sessions after seven days and codes after five minutes. Schedule removal of expired records and review inactive account retention. |
 | Member work | Keep while needed for the active service. Offer in-app export and deletion. Define an inactivity notice and expiry policy before opening registrations. Run a documented review of inactive accounts at twelve months. |
 | Operational telemetry | Short-lived, content-free troubleshooting events, proposed 14 days. Keep mandatory security/audit records on a separate schedule. Disable session replay, advertising pixels and nonessential analytics initially. |
 | Billing and usage | Retain identifiable daily counters only for the approved quota or support window. Preserve de-identified totals for cost control. Define separate statutory records if billing starts. |
@@ -63,7 +63,7 @@ These are **product defaults pending legal sign-off**. Map every category to the
 ## Proof before public beta
 
 - Use unique fictional markers in contact, body, notes, job, links and images. Inspect mock model payloads, retries and cancellation. Verify zero requests when AI is off or consent is missing. Inspect logs, analytics, browser recovery and CI artifacts for accidental copies.
-- Run two users and a guest through import, preview, edit, chat, archive, delete and restore. Cross-account access must fail. Test loss of access mid-stream and no deleted account returning after [restore](POSTGRES.md#backup-and-recovery-drill).
+- Confirm signed-out visitors cannot access data. Test isolation across two accounts through import, preview, edit, chat, export and deletion.
 - Exercise keyboard-only and screen-reader sign-in, OTP paste, focus return, mobile zoom and a readable alternative to the PDF. Check error announcements, contrast, reflow and timers.
 - Complete an incident tabletop, a lost-provider recovery and a rights request. Store sanitized evidence privately. Confirm monitoring reaches a human. Review access, dependencies, retention jobs and processor changes monthly.
 

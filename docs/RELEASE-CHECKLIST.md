@@ -14,7 +14,7 @@
 
 ## 1. Before synthetic staging
 
-- [ ] Confirm two clean Linux main runs through archive verification. The [recorded green run](ROLLOUT.md#what-the-scan-established) supplies one checkpoint. Test shared public IPs, spoofed headers, throttling and guest retry behind CloudFront and API Gateway.
+- [ ] Confirm two clean Linux main runs through archive verification. The [recorded green run](ROLLOUT.md#what-the-scan-established) supplies one checkpoint. Test shared public IPs, spoofed headers, throttling and sign-in retry behind CloudFront and API Gateway.
 - [ ] PR tests use synthetic data only. Verify the PR rule on main requires an up-to-date passing `verify` job with zero mandatory reviewers. Check environment restrictions and the separate production approval. Unauthorized ref, fork, role and artifact substitution are rejected.
 - [ ] [PostgreSQL contract](POSTGRES.md) passed for a clean schema and an upgrade. Two simultaneous updates, duplicate retries, competing transfers and a failed snapshot leave consistent owner, revision, history and usage records.
 - [ ] Confirm app, Neon, SES and Bedrock regions, cost approval, infrastructure change set, access policies, secrets, backup destination and recovery objectives. Review [Neon thresholds](POSTGRES.md#free-tier-limits) and identify who can approve an upgrade. Production secrets and data are unavailable to staging. Health probes disclose no configuration.
@@ -32,8 +32,8 @@
 ## 3. Before the first real résumé
 
 - [ ] A new visitor can try the sample, import, edit and export without an invitation. Landing page traffic alone creates no stored workspace. Verify the eligibility notice, shared throttles, safe retry and accessible legal and support pages. Simulate abuse without blocking unrelated signed-in users.
-- [ ] Run [authentication tests](AUTHENTICATION.md#release-tests) for every enabled method on HTTPS, desktop and mobile. Verify refusal, recovery, wrong state, expiry, OTP replay, private email, cancelled login, second tab and session revocation. No linking by email alone.
-- [ ] Guest A edits a sample, imports a fictional two-page file, selects a design and signs in. Guest work transfers once with confirmation. Account B cannot fetch, change, export, restore or remove A's data. A cancelled return, project cap or missing email preserves the draft.
+- [ ] Run [authentication tests](AUTHENTICATION.md#release-tests) for every enabled method on HTTPS, desktop and mobile. Verify refusal, recovery, wrong state, expiry, OTP replay, private email, cancelled login, second tab and session revocation. Test automatic linking and Account connections in both directions with email codes. Require verification on both sides. Confirm that different addresses stay separate and existing provider identities never switch workspaces.
+- [ ] Signed-out visitors cannot import or preview a file or open the sample. Account B cannot read or change account A’s data. Verify sign-in, sign-out everywhere, expiry and deletion.
 - [ ] Reopen on another device, create a job copy, edit, undo, export PDF and DOCX and inspect text, order, page breaks and links. Download the account archive, remove the last project and delete the account. Confirm access ends everywhere.
 - [ ] Complete [privacy proof](PRIVACY.md#proof-before-public-beta). Legal scope, processor register, retention exceptions, notices, support and grievance contacts, choice records and deletion jobs are approved. No content in telemetry.
 - [ ] Recreate the function deployment without copying application data. Rotate a runtime credential, test failure of an expired secret and a wrong database CA. Verify no fallback SQLite file.

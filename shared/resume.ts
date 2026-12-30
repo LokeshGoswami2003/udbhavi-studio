@@ -291,7 +291,7 @@ export type Thread = {
   jobDescription?: string
   contextStart?: number
 }
-export type Project = { jobCopy?: boolean; originalId?: string; id: string; title: string; version: number; resume: Resume; threads: Thread[] }
+export type Project = { rowRevision?: number; jobCopy?: boolean; originalId?: string; id: string; title: string; version: number; resume: Resume; threads: Thread[] }
 export type ProjectSummary = Pick<Project, 'id' | 'title' | 'jobCopy'> & {
   updated?: number
   version?: number
@@ -301,10 +301,13 @@ export type ProjectSummary = Pick<Project, 'id' | 'title' | 'jobCopy'> & {
   chats?: number
   sample?: number
 }
+export type SocialProvider = 'google' | 'github' | 'linkedin'
 export type Session = {
+  providers: SocialProvider[]
+  emailAvailable: boolean
+  linked: string[]
   visualReview?: boolean
-  account: { name: string; email: string } | null
-  guestProjects?: number
+  account: { name: string; email: string }
   bedrock: boolean
   projects: ProjectSummary[]
 }

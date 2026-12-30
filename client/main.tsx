@@ -1,3 +1,4 @@
+import { SignIn, providerNames, type Methods } from './SignIn.tsx'
 import { preferences, tabStorage } from './storage.ts'
 import { isPostingOnly, jobTitle } from '../shared/job.ts'
 import { keepCorrections } from '../shared/importReview.ts'
@@ -14,7 +15,6 @@ import {
   FileDown,
   FileCheck2,
   History,
-  UserRound,
   ChevronDown,
   CloudCheck,
   MessageCircle,
@@ -61,7 +61,7 @@ import {
 } from '../shared/templates.ts'
 import { Source, Splitter, VersionComparison } from './Workbench.tsx'
 import { Preview } from './Preview.tsx'
-import { Chat, Dialog, DiscardDialog, Mark, ResumeFields, PasswordField } from './components.tsx'
+import { Chat, Dialog, DiscardDialog, Mark, ResumeFields } from './components.tsx'
 import { ChatList, JobDescription } from './ChatExtras.tsx'
 import {
   sectionOrder,
@@ -107,8 +107,6 @@ const titles = {
   templates: 'Choose a template',
   spacing: 'Résumé formatting',
   account: 'Account',
-  signup: 'Create an account',
-  login: 'Sign in',
   deleteAccount: 'Delete account?',
   chatSettings: 'Chat settings',
   target: 'Job description',
@@ -194,7 +192,7 @@ function App() {
   const [hasDesignTool, setHasDesignTool] = useState(false)
   const [mobilePreview, displayPreview] = useState(false)
   const [phone, setPhone] = useState(() => matchMedia('(max-width: 760px)').matches)
-  const [transferNeeded, setTransferNeeded] = useState(false)
+  const [methods, setMethods] = useState<Methods>()
   const [conflict, setConflict] = useState(false)
   const [missing, setMissing] = useState(false)
   const [expanded, expand] = useState(false)
@@ -215,7 +213,7 @@ function App() {
   const [guiding, setGuiding] = useState(false)
   const [chosen, pick] = useState<Template>()
   const [report, setReport] = useState<Layout>()
-  const ai = !!(session?.bedrock && session.account)
+  const ai = !!(session?.bedrock)
   const [visualReview, setVisualReview] = useState(() => {
     // An unreadable preference may contain an opt-out. A missing key is the normal default.
     const saved = preferences.getItem('studio:images')
@@ -248,7 +246,7 @@ function App() {
     return () => window.removeEventListener('storage', sync)
   }, [])
   const [walkthrough, startWalkthrough] = useState<{ thread: string; message?: string }>()
-  const [chatSetup, setChatSetup] = useState<{ title: string; resume: Resume }>()
+
   const [draftAnswer, setDraftAnswer] = useState('')
   const draftRequest = useRef<AbortController | null>(null)
   const [original, showOriginal] = useState(false)
@@ -268,7 +266,7 @@ function App() {
     })
   }
   const [noteJob, setNoteJob] = useState('')
-  const [welcomeAuth, setWelcomeAuth] = useState(false)
+
   const [busy, setBusy] = useState(false)
   const modalOpener = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -286,7 +284,7 @@ function App() {
   const [galleryReturn, setGalleryReturn] = useState<'create' | 'notes' | 'import'>('create')
   const importTemplate = useRef<Template | undefined>(undefined)
   const noteTemplate = noteSeed?.template ?? 'Editorial'
-  const [authThen, afterAuth] = useState<'import' | 'notes' | 'create'>()
+
   const [previewDraft, showDraft] = useState(false)
   useEffect(() => {
     if (!modal) {
@@ -373,8 +371,6 @@ function App() {
     if (drafting) return
     compareVersion(undefined)
     setError('')
-    afterAuth(undefined)
-    setWelcomeAuth(false)
     setModal(undefined)
   }
   function open(m: Modal) {
@@ -416,7 +412,7 @@ function App() {
     const last = tabStorage.getItem('studio:chat:' + p.id)
     setThread(p.threads.find((t) => t.id === last)?.id ?? p.threads[0].id)
     setDraft(undefined)
-    setView(session?.bedrock && !session.account && !authThen && !p.threads.some(t => t.messages.length) ? 'edit' : 'chat')
+    setView('chat')
     expand(false)
     if (p.id !== project?.id || screen !== 'editor') ready(null, 0)
     close()
@@ -458,10 +454,7 @@ function App() {
         setError((shared ? 'Studio’s shared AI capacity is used up for today. Chat resets ' : 'Daily AI limit reached. Chat resets ') + new Date(e.resetAt).toLocaleString() + '. You can still edit and download.')
         return false
       }
-      if (message.includes('move your guest projects')) {
-        setTransferNeeded(true)
-        setError('Confirm that you want to bring your guest résumés into this account.')
-      } else if (e instanceof TypeError && /fetch|network/i.test(message)) {
+      if (e instanceof TypeError && /fetch|network/i.test(message)) {
         setError('Studio couldn’t connect. Check your connection and try again.')
       } else if (message.startsWith('This project changed.')) {
         setError('This résumé changed in another window. Reload to see the latest version.')
@@ -476,35 +469,41 @@ function App() {
       working.current = false
     }
   }
-  async function load(destination?: Screen, authenticated?: Session) {
-    const s = authenticated ?? await api<Session>('/session')
+  async function load(destination?: Screen) {
+    const s = await api<Session | {account:null;auth:Methods}>('/session')
+    if (!s.account) return setMethods(s.auth)
+    setMethods(undefined)
     const linked = s.projects.find((p) => location.hash === '#resume/' + p.id)
     const knownProject = (id?: string | null) => s.projects.find((p) => p.id === id)?.id
     const id = linked?.id ??
       knownProject(tabStorage.getItem('studio:active')) ??
       knownProject(preferences.getItem('studio:last')) ?? s.projects[0]?.id
     if (!id) throw new Error('We couldn’t load your résumés. Please try again.')
-    setTransferNeeded(false)
     const first =
-      !s.account &&
-      !s.guestProjects &&
       s.projects.length === 1 &&
       !!s.projects[0].sample &&
       s.projects[0].version === 1
     const start = first && !linked && location.hash !== '#home' &&
       (location.hash === '#welcome' || !preferences.getItem('studio:started'))
     const next = destination ?? (start ? 'welcome' : linked ? 'editor' : 'home')
+    const params = new URLSearchParams(location.search)
+    if (params.has('linked') || params.get('link') === 'retry') {
+      window.history.replaceState(null, '', '/')
+      showIndex(s, start ? 'welcome' : 'home', id)
+      setModal('account')
+      const provider = s.providers.find(p => p === params.get('linked') && s.linked.includes(p))
+      if (provider) notify(providerNames[provider] + ' connected.')
+      else if (params.get('error') === 'email_does_not_match')
+        setError('Choose an account with the same verified email as your Studio account.')
+      else setError('No new sign-in method was connected. Check your verified email and try again.')
+      return
+    }
     if (next !== 'editor') return showIndex(s, next, id)
     try {
       const p = await api<Project>('/projects/' + id)
       setSession(s)
       choose(p, 'editor', false)
     } catch (e) {
-      if (authenticated) {
-        showIndex(s, 'home', id)
-        setError('You’re signed in. Reopen your résumé to continue editing.')
-        return
-      }
       if (!(e instanceof Error && 'status' in e && e.status === 404)) throw e
       await load('home')
       setError('That résumé is no longer available. We’ve updated your list.')
@@ -577,10 +576,15 @@ function App() {
     }
   }, [screen])
   useEffect(() => {
+    const logout = (event:StorageEvent) => {
+      if (event.key === 'studio:logout') location.replace('/')
+    }
+    window.addEventListener('storage',logout)
     if (!initial.current) {
       initial.current = true
       void run(load)
     }
+    return ()=>window.removeEventListener('storage',logout)
   }, [])
   useEffect(() => {
     if (!session) return
@@ -591,7 +595,7 @@ function App() {
         if (dirty) setError('Save or cancel your edits first.')
         return
       }
-      if (location.hash === '#welcome' && !session.account && !session.guestProjects && session.projects.length === 1) {
+      if (location.hash === '#welcome' && session.projects.length === 1) {
         indexRefresh.current++
         showIndex(session, 'welcome', currentId)
         return
@@ -647,6 +651,7 @@ function App() {
     run(async () => {
       const body = {
         version: project!.version,
+        rowRevision: project!.rowRevision,
         ...('type' in data && data.type === 'chat' && { allowImages }),
         ...data,
         ...('type' in data && data.type === 'chat' && ai && reviewFirst && { direct: false }),
@@ -726,9 +731,7 @@ function App() {
         startWalkthrough({ thread: p.threads[0].id })
       }
       if (modal === 'import') {
-        if (session?.bedrock && !session.account) setView('edit')
         if (ai && draftAnswer.trim()) startWalkthrough({ thread: p.threads[0].id, message: draftAnswer.trim() })
-        if (!session?.account && session?.bedrock && phone) displayPreview(true)
       }
       if (!resume) setView('edit')
   }
@@ -795,11 +798,6 @@ function App() {
       setNoteJob(notes)
       setNotes('')
       setError('What’s one task you’ve done that relates to this job?')
-      return
-    }
-    if (!session?.account) {
-      afterAuth(mode === 'import' ? 'import' : 'notes')
-      setModal('login')
       return
     }
     const fromFile = mode === 'import'
@@ -870,20 +868,11 @@ function App() {
     }
     void action({ type: 'save', resume: draft })
   }
+  if (methods) return <SignIn methods={methods} />
   if (!session || (screen === 'editor' && !project)) return <Loading error={error} retry={() => void run(load)} />
   const thread = active
   const current = session.projects.find(p => p.id === currentId) ?? session.projects[0]
   const account = session.account
-  const guestWork =
-    !account &&
-    (transferNeeded ||
-      !!session.guestProjects ||
-      session.projects.length > 1 ||
-      (project?.version ?? current.version ?? 1) > 1 ||
-      (project?.threads.length ?? 0) > 1 ||
-      (thread?.messages.length ?? 0) > 2 ||
-      !!thread?.messages[1]?.status ||
-      !!thread?.skipped)
   const exportLabel = reviewing
     ? 'Export revised PDF'
     : dirty && !invalid
@@ -893,7 +882,6 @@ function App() {
     setResetAt(0)
     setNoteJob('')
     clearAttempts()
-    setChatSetup(undefined)
     setDraftAnswer('')
     clearThumbnails()
     chatDrafts.current.clear()
@@ -916,7 +904,8 @@ function App() {
     startWalkthrough(undefined)
     ready(null, 0)
     close()
-    await load('welcome')
+    preferences.setItem('studio:logout', String(Date.now()))
+    location.replace('/')
   }
   const aiDraftButton = (mode: 'draft' | 'import') => limited ? (
     <div><small>AI resets {resetLabel}. You can still edit by hand.</small>
@@ -936,9 +925,7 @@ function App() {
       onClick={() => generate(mode)}
     >
       <WandSparkles />
-      {!account
-          ? 'Sign in to use Kimi'
-          : mode === 'import'
+      {mode === 'import'
             ? layoutOnly ? 'Restyle page' : 'Organize with Kimi'
             : 'Write my first draft'}
     </button>
@@ -998,9 +985,7 @@ function App() {
   const disclosure = (
     <>
       <small>
-        {account
-          ? 'Kimi will read your notes as written. You can review the draft before saving it.'
-          : 'Sign in to share your notes with Kimi, your AI résumé coach.'}
+        Kimi will read your notes as written. You can review the draft before saving it.
       </small>
     </>
   )
@@ -1221,19 +1206,14 @@ function App() {
             setNoteJob(job ?? '')
             setNoteSeed(undefined)
             setNotes(text)
-            if (session.account) setModal('notes')
-            else {
-              setWelcomeAuth(true)
-              afterAuth('notes')
-              setModal('login')
-            }
+            setModal('notes')
           }}
           paste={text => importDraft(new File([text], 'My résumé.txt', { type: 'text/plain' }))}
           notes={session.bedrock ? () => open('notes') : undefined}
           upload={upload}
           scratch={() => open('create')}
-          sample={() => visit(current.id)}
-          login={() => open('login')}
+          sample={() => current ? visit(current.id) : void run(() => load('editor'))}
+          account={() => open('account')}
           browse={() => open('browse')}
         />
       ) : home ? (
@@ -1274,16 +1254,14 @@ function App() {
               disabled={busy} aria-haspopup="dialog" onClick={() => open('manage')}><Ellipsis /></button>
             <span className="grow" />
             <span className="saved" role="status">
-              {account && !dirty && !reviewing && <CloudCheck />}
+              {!dirty && !reviewing && <CloudCheck />}
               {dirty
                 ? 'Unsaved edits'
                 : busy
                   ? 'Working…'
                   : reviewing
                     ? 'Reviewing changes'
-                    : account
-                      ? 'Saved'
-                      : 'Not signed in'}
+                    : 'Saved'}
             </span>
             <button
               aria-label={titles.history}
@@ -1316,7 +1294,7 @@ function App() {
               title="Account"
               onClick={() => open('account')}
             >
-              {account ? account.name.slice(0, 1).toUpperCase() : <UserRound />}
+              {account.name.slice(0, 1).toUpperCase()}
             </button>
           </header>
           {!modal && errorBox}
@@ -1490,7 +1468,6 @@ function App() {
                   ready={!!pdf}
                   ai={ai}
                   reviewFirst={reviewFirst}
-                  signIn={session.bedrock && !account ? () => open('account') : undefined}
                   start={walkthrough?.thread === thread.id ? () => startWalkthrough(undefined) : undefined}
                   firstMessage={walkthrough?.thread === thread.id ? walkthrough.message : undefined}
                   selection={quote?.text ?? ''}
@@ -1515,7 +1492,7 @@ function App() {
             </aside>
             <Splitter />
             <div className="mobile back">
-              <button onClick={() => { if (session.bedrock && !account) setView('edit'); displayPreview(false) }}><ArrowLeft />Editor</button>
+              <button onClick={() => { displayPreview(false) }}><ArrowLeft />Editor</button>
               <button onClick={() => open('read')}>Text view</button>
               {!dirty && !reviewing && <button onClick={() => {
                 setView('edit')
@@ -1595,13 +1572,7 @@ function App() {
           focusSearch={modal === 'projects'}
           wide={['import', 'templates', 'browse', 'spacing'].includes(modal)}
           close={
-            authThen && !welcomeAuth && (modal === 'signup' || modal === 'login')
-              ? () => {
-                  setModal(authThen)
-                  afterAuth(undefined)
-                  setError('')
-                }
-              : modal === 'browse' && galleryReturn !== 'create'
+            modal === 'browse' && galleryReturn !== 'create'
                 ? () => setModal(galleryReturn)
                 : close
           }
@@ -1656,7 +1627,7 @@ function App() {
               </label>
               <details className="draft-options"><summary>Layout and privacy</summary>
                 {templateChoice('notes', noteTemplate)}
-                {account && imageChoice}
+                {imageChoice}
               </details>
               {noteSeed?.role && <small>Target role · {noteSeed.role}</small>}
               {disclosure}
@@ -1664,12 +1635,10 @@ function App() {
             </>
           )}
           {(modal === 'create' ||
-            authThen === 'create' ||
             (modal === 'browse' && galleryReturn === 'create')) && (
             <div hidden={modal !== 'create'}>
               <StartForm
                 initial={chosen}
-                signedIn={!!account}
                 upload={(template) => {
                   importTemplate.current = template
                   file.current?.click()
@@ -1684,12 +1653,6 @@ function App() {
                     : undefined
                 }
                 create={(name, r, chat) => {
-                  if (chat && session.bedrock && !account) {
-                    setChatSetup({ title: name, resume: r })
-                    afterAuth('create')
-                    setModal('login')
-                    return
-                  }
                   void create(name, r, !chat, undefined, chat)
                 }}
                 busy={busy}
@@ -1903,7 +1866,7 @@ function App() {
                 className="outline danger"
                 onClick={() =>
                   run(async () => {
-                    await api(path, {}, 'DELETE')
+                    await api(path, { rowRevision: project.rowRevision }, 'DELETE')
                     forgetChatDrafts(project.threads.map((t) => t.id))
                     tabStorage.removeItem('studio:chat:' + project.id)
                     const remaining = session.projects.filter(item => item.id !== project.id)
@@ -1996,13 +1959,11 @@ function App() {
                     </>
                   ) : source && session.bedrock ? (
                     <>
-                      <small>{issue ? 'Check the highlighted detail before sharing with Kimi.' : account
-                        ? layoutOnly
+                      <small>{issue ? 'Check the highlighted detail before sharing with Kimi.' : layoutOnly
                           ? 'Kimi uses your text and spacing to suggest a layout. Your words stay the same.'
-                          : 'Kimi will read the text and links from your file. You can check the draft before saving.'
-                        : 'Sign in for help from Kimi, your AI résumé coach.'}</small>
+                          : 'Kimi will read the text and links from your file. You can check the draft before saving.'}</small>
                       {aiDraftButton('import')}
-                      {account && !issue && <details className="draft-options"><summary>Options</summary><label className="design-opt-in">
+                      {!issue && <details className="draft-options"><summary>Options</summary><label className="design-opt-in">
                         <select aria-label="How should Kimi help?" disabled={busy}
                           value={layoutOnly ? 'design' : designImport ? 'both' : 'extract'}
                           onChange={event => {
@@ -2281,11 +2242,36 @@ function App() {
             <summary>Keyboard shortcuts</summary>
             <p>{shortcutKey} + K opens your résumé list. {shortcutKey} + S saves in Edit. In chat, Shift + Enter starts a new line.</p>
           </details>}
-          {modal === 'account' &&
-            (account ? (
+          {modal === 'account' && (
               <>
                 <h3>{account.name}</h3>
                 <p>{account.email}</p>
+                {errorBox}
+                {notice && <p role="status">{notice.text}</p>}
+                {(session.providers.length > 0 || session.emailAvailable) && (
+                  <section className="sign-in-methods" aria-label="Sign-in methods">
+                    <strong>Sign-in methods</strong>
+                    {session.providers.some(p => !session.linked.includes(p)) && (
+                      <p>Connect here or sign in with the same verified email next time. Either way, you’ll open these résumés.</p>
+                    )}
+                    {session.emailAvailable && <div>Email code<span>Available</span></div>}
+                    {session.providers.map(p => (
+                      <div key={p}>
+                        {providerNames[p]}
+                        {session.linked.includes(p) ? <span>Connected</span> : (
+                          <button className="outline" disabled={busy}
+                            aria-label={'Connect ' + providerNames[p]}
+                            onClick={() => run(async () => {
+                              const { url } = await api<{url: string}>('/account/link', { provider: p })
+                              location.assign(url)
+                            })}>
+                            Connect
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </section>
+                )}
                 <button
                   className="outline"
                   disabled={busy}
@@ -2293,7 +2279,7 @@ function App() {
                     run(async () => {
                       const result = await fetch('/api/account/export')
                       if (!result.ok)
-                        throw new Error('Could not download account data. Please try again.')
+                        throw new Error((await result.json()).error || 'Could not download account data. Please try again.')
                       download(await result.blob(), 'udbhavi-account.json')
                     })
                   }
@@ -2315,125 +2301,24 @@ function App() {
                   <LogOut />
                   Sign out
                 </button>
-              </>
-            ) : (
-              <>
-                <p>
-                  Studio saves your résumés for seven days while you use this browser. Create an account
-                  to keep them, or sign in and move them to your existing account.
-                </p>
-                <div className="row">
-                  <button className="primary" onClick={() => open('signup')}>
-                    Create account
-                  </button>
-                  <button className="outline" onClick={() => open('login')}>
-                    Sign in
-                  </button>
-                </div>
-              </>
-            ))}
-          {modal === 'deleteAccount' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const password = new FormData(e.currentTarget).get('password')
-                void run(async () => {
-                  await api('/account', { password }, 'DELETE')
+                <button className="quiet" disabled={busy} onClick={()=>run(async()=>{
+                  await api('/account/logout',{everywhere:true})
                   await signedOut()
-                })
-              }}
-            >
-              <p>
-                This permanently deletes all your résumés, chats and saved versions. Download your data
-                first if you want a copy.
-              </p>
-              <label>
-                Current password
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  minLength={12}
-                  maxLength={128}
-                  autoComplete="current-password"
-                />
-              </label>
-              <button className="danger" disabled={busy}>
-                Permanently delete account
-              </button>
+                })}>Sign out everywhere</button>
+              </>
+          )}
+          {modal === 'deleteAccount' && (
+            <form onSubmit={e=>{
+              e.preventDefault()
+              const confirm=new FormData(e.currentTarget).get('confirm')
+              void run(async()=>{await api('/account',{confirm},'DELETE'); await signedOut()})
+            }}>
+              <p>This permanently deletes your account, résumés, chats and saved versions.</p>
+              <label>Type DELETE to confirm<input name="confirm" required pattern="DELETE" autoComplete="off" /></label>
+              <button className="danger" disabled={busy}>Permanently delete account</button>
             </form>
           )}
-          {(modal === 'login' || modal === 'signup') && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const data = Object.fromEntries(new FormData(e.currentTarget))
-                if (modal === 'signup' && data.confirmPassword !== data.password) {
-                  setError('The passwords don’t match. Please try again.')
-                  return
-                }
-                delete data.confirmPassword
-                void run(async () => {
-                  const result = await api<{session: Session}>('/account/' + modal, { ...data, transfer: data.transfer === 'on' })
-                  const next = authThen
-                  await load(screen === 'editor' ? 'editor' : 'home', result.session)
-                  if (next === 'create' && chatSetup) {
-                    await createProject(chatSetup.title, chatSetup.resume, false, undefined, true)
-                    setChatSetup(undefined)
-                  } else if (next) setModal(next)
-                })
-              }}
-            >
-              {modal === 'login' && guestWork && (
-                <label className="transfer">
-                  <input type="checkbox" name="transfer" required />
-                  Bring my guest résumés, chats and past versions into this account.
-                  This won’t replace my other résumés.
-                </label>
-              )}
-              {authThen === 'create' ? (
-                <small>
-                  We’ll save your starting details and ask Kimi for the first question. Your name and contact fields stay out of that request.
-                </small>
-              ) : (
-                authThen && (
-                  <small>
-                    Your {authThen === 'notes' ? 'notes' : 'import'} will be here after you sign in. You
-                    can then choose to send them to Kimi.
-                  </small>
-                )
-              )}
-              {modal === 'signup' && (
-                <label>
-                  Display name
-                  <input name="name" required maxLength={72} autoComplete="name"
-                    defaultValue={(authThen === 'create' ? chatSetup?.resume.name : authThen === 'notes' ? noteSeed?.name : authThen === 'import' ? imported?.name : '')?.slice(0, 72)} />
-                </label>
-              )}
-              <label key="email">
-                Email
-                <input type="email" name="email" required autoComplete="email" autoCapitalize="none" spellCheck={false} />
-              </label>
-              <PasswordField key={modal} signup={modal === 'signup'} />
-              {modal === 'signup' && <PasswordField signup confirm />}
-              <button className="primary" disabled={busy}>
-                {busy ? <><LoaderCircle className="spin" />{modal === 'login' ? 'Signing in…' : 'Creating account…'}</> : <>{authThen === 'create'
-                  ? modal === 'signup' ? 'Create account and start chat' : 'Sign in and start chat'
-                  : titles[modal]}<ChevronRight /></>}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setError('')
-                  setModal(modal === 'signup' ? 'login' : 'signup')
-                }}
-              >
-                {modal === 'signup' ? 'Already registered? Sign in' : 'Create an account'}
-              </button>
-            </form>
-          )}
-          {errorBox}
+          {modal !== 'account' && errorBox}
         </Dialog>
       )}
     </main>

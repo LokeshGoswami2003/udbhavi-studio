@@ -4,7 +4,7 @@ Describe your work to Kimi, watch your résumé update and export the PDF you se
 
 [Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Serverless architecture](docs/AWS-ROLLOUT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
-**Hosted beta plan.** We selected AWS Lambda and Neon Free PostgreSQL for a public beta with temporary staging. Start with the [launch plan and implementation order](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md). The local build below still uses Express and SQLite. Hosted sign-in and serverless deployment are pending. The [single-host runbook](docs/DEPLOYMENT.md) only covers the older tooling.
+**Hosted beta plan.** Studio requires PostgreSQL 17 and [Better Auth](docs/AUTHENTICATION.md). The proposed deployment uses AWS Lambda and Neon. See the [launch plan](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## Building with the coach
 
@@ -40,7 +40,7 @@ For documents of up to three pages, the server can send temporary masked page im
 
 Studio allows 10 AI requests per account each UTC day. `AI_SHARED_DAILY_CALLS` caps the provider calls across accounts, including retries and optional reviews. The default is 50. Set a positive integer based on the daily budget and the expected number of active applicants times their typical calls per day. Check the `shared_ai_usage` log at 80% and 100% of capacity. The app shows each reset in the applicant’s local time. Manual edits, pending approvals and downloads remain available.
 
-The optional server setting `AI_UNLIMITED_USER_IDS` takes comma-separated account IDs. These accounts bypass both daily limits while retaining usage records. Per-turn limits, throttling and provider charges still apply. Keep actual IDs out of source control.
+All accounts share the configured provider budget and have individual turn limits.
 
 For a longer résumé, try “Balance the pages and keep my latest role on page one.” Studio measures whole entries in your template. Kimi can choose among valid breaks, and a section that continues on the next page repeats its heading. Chat identifies the first item on page two. Use **Continue to page 2** to check the result. **Undo** restores wording and pagination together.
 
@@ -52,7 +52,7 @@ You can edit your résumé and download a backup without Kimi. Servers configure
 
 ## Run locally
 
-Use Node.js 24.11 or later in the 24.x line and npm. No AWS account is required for local editing.
+Use Node.js 24.11 or later in the 24.x line and npm. After installation, follow [database setup](docs/POSTGRES.md#run-locally) and [sign-in configuration](docs/AUTHENTICATION.md#configure-the-server) before starting Studio. Local test mail needs no AWS account.
 
 ~~~sh
 npm ci
@@ -61,7 +61,7 @@ npm run dev
 
 Open the URL printed by the server. The default is [127.0.0.1:3030](http://127.0.0.1:3030). For a production-style local build run `npm run build` then `npm start`. Stop the development server before switching. Windows PowerShell users can run `npm.cmd` if script execution is restricted.
 
-1. Start from scratch, import a résumé, browse templates, or choose Explore sample to try the fictional example. Compare the suggested summary, apply it, then open **Past versions** to restore the original.
+1. Sign in, then start from scratch, import a résumé, browse templates, or choose Explore sample to try the fictional example. Compare the suggested summary, apply it, then open **Past versions** to restore the original.
 2. Select the résumé name to switch, create or import. Open **Résumé actions** (•••) beside the name to rename or copy a résumé. A new chat shares the current résumé. A copy has its own history.
 3. Try “Set title to Product Designer”, “Shorten my summary”, “Use Modern” or “Check layout”. Local mode is rule-based. Use Edit to make any change directly. Save edits before leaving.
 4. Open the current template to compare 12 layouts. The template gallery previews the first page with your data and reports the full page count. The main viewer displays every page. Template switches reset template-specific styling. Spacing and content are retained.
@@ -101,7 +101,7 @@ The profile guide asks for missing details relevant to the draft. Each Save & co
 
 ## Data and limits
 
-- SQLite lives in the ignored .data directory. A guest session lasts seven days. Signing up retains guest projects. Signing into an existing account asks to move guest work with its chats and history. An untouched sample stays behind. Transfers that exceed the 30-project limit stop before switching accounts. Expired sessions and orphaned guests are cleaned in batches at startup and once a minute. Use Account to download your projects, conversations, versions and AI usage or delete your account with your password. Account data stays on this server.
+- Sign in before opening the workspace, including the sample. Sessions expire after seven days. Account controls include export, deletion, sign out and sign out everywhere. Export and deletion require a recent sign-in.
 - PDF, DOCX and TXT import starts locally with text positions, paragraph structure, link targets and section heuristics. Review the fields, especially dates, bullets and links. Inputs are limited to 5 MB and PDFs to 12 pages. English image-only PDF pages use on-device text recognition. Complex columns, low-quality scans, arbitrary LaTeX and some writing systems can still require corrections. Studio embeds Japanese fallback fonts and flags characters outside its font coverage before export. JSON imports expect this app’s résumé schema.
 - When you reopen a new Studio PDF, Studio recognizes renamed sections and restores the design. A template you explicitly select takes priority. The StudioDesign property contains only fixed formatting choices, section identifiers and heading positions. Studio ignores missing or invalid design data. Text recovery from a PDF can still be imperfect. Use **Download a backup** for an exact editable copy.
 - The original file stays on the device. Local import starts with extracted text or file details. **PDF preview** sends the fields to the rendering server. It does not call Kimi. Choosing **Organize with Kimi** sends the extracted text, detected links and initial fields to the app server. Bedrock receives the text and links. Selecting **Save résumé** sends reviewed fields to the server. Render requests include the visible draft, including unsaved manual changes. Projects, versions, chats and account data are stored by the server. Keep local data and real résumés out of Git.
@@ -127,7 +127,7 @@ The backend uses Vercel AI SDK’s ToolLoopAgent with its Amazon Bedrock provide
 
 If you have no local configuration yet, copy `.env.example` to `.env`. Set `ENABLE_BEDROCK=true` and provide permission through the AWS SDK credential chain. Keep AWS secrets out of the project. The default region is ap-south-1 and profile is in.moonshotai.kimi-k3.1. Verify access with the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html) and your AWS account.
 
-Restart the app, then sign up or sign in via the account icon. Chat uses Kimi automatically on this server. For a first draft, choose **Start from rough notes**. Paste a work history or rough notes. Choose **Write my first draft** and check the details before saving. When importing, **Organize with Kimi** is optional. **Go back to my import** restores the earlier details. Requests can incur AWS charges. In chat, the server sends résumé sections excluding dedicated name, contact and entry-link fields, up to 16 recent chat messages (24,000 characters total), any saved coaching note and job description, page count and the current prompt. These fields can still contain identifying information. Drafting sends the notes as provided. The draft API accepts up to 24,000 characters and 40 supplemental links. The browser importer passes up to 40 supplemental links. Chat can use up to three model attempts, including retries and visual review. Drafting, extraction and the single-bullet tool each use up to two. Review all facts, dates, links and omissions. The server allows ten attempts per account and fifty overall per UTC day (configurable via `AI_SHARED_DAILY_CALLS`). Throttling and unavailable-service responses return the personal allowance. The host limit counts all attempts, including those from deleted accounts. These request limits do not impose a currency cap. Local editing and export remain available.
+Restart the app and sign in. Chat uses Kimi automatically on this server. For a first draft, choose **Start from rough notes**. Paste a work history or rough notes. Choose **Write my first draft** and check the details before saving. When importing, **Organize with Kimi** is optional. **Go back to my import** restores the earlier details. Requests can incur AWS charges. In chat, the server sends résumé sections excluding dedicated name, contact and entry-link fields, up to 16 recent chat messages (24,000 characters total), any saved coaching note and job description, page count and the current prompt. These fields can still contain identifying information. Drafting sends the notes as provided. The draft API accepts up to 24,000 characters and 40 supplemental links. The browser importer passes up to 40 supplemental links. Chat can use up to three model attempts, including retries and visual review. Drafting, extraction and the single-bullet tool each use up to two. Review all facts, dates, links and omissions. The server allows ten turns per account and fifty overall per UTC day (configurable via `AI_SHARED_DAILY_CALLS`). Throttling and unavailable-service responses return the personal allowance. The host limit counts all attempts, including those from deleted accounts. PostgreSQL also requires [per-attempt and daily cost settings](docs/POSTGRES.md#idle-behavior-and-limits) before enabling AI. Local editing and export remain available.
 
 ## Development
 
@@ -137,10 +137,10 @@ Restart the app, then sign up or sign in via the account icon. Chat uses Kimi au
 | `npm run check` | TypeScript across client, server, shared schema and tests |
 | `npm test` | Session isolation, stale revisions, quotas, AI response validation and PDF layout |
 | `npm run build` | Production web bundle in dist/ |
-| `npm run test:e2e` | Production build in Chrome on Windows or Chromium elsewhere, disposable in-memory database |
+| `npm run test:e2e` | Production build and disposable loopback PostgreSQL, Chrome on Windows or Chromium elsewhere |
 | `node --env-file-if-exists=.env scripts/smoke-resume.mjs --live` | Opt-in paid Bedrock smoke check (fictional data, max 8 calls) |
 | `node scripts/templates.mjs` | Regenerate the 12 gallery thumbnails with the production PDF renderer |
 | `npm run samples` | Regenerate thumbnails plus PDF, editable JSON and layout measurements in `tmp/template-samples/` |
 | `npm run format` | Prettier over source and tests |
 
-Build before the browser tests. On Linux or macOS install Chromium with `npx playwright install chromium`. CI installs Linux browser dependencies and never needs access to AWS. Node may print an experimental SQLite warning.
+Use a [dedicated test database](docs/POSTGRES.md#test-without-cloud-access) for PostgreSQL integration tests. Build before the browser tests. On Linux or macOS install Chromium with `npx playwright install chromium`. CI installs Linux browser dependencies and never needs access to AWS. Node may print an experimental SQLite warning.

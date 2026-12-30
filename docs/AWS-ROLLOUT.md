@@ -2,7 +2,7 @@
 
 [Launch plan](ROLLOUT.md) · 30 December 2026 · Proposed implementation
 
-AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) still installs the SQLite application on EC2. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
+AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) targets the legacy EC2 pilot and lacks the PostgreSQL migration and runtime configuration. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
 ## Target architecture
 
@@ -23,7 +23,7 @@ Keep one codebase and share validation, authorization, rendering and storage log
 | --- | ---: | --- |
 | `udbhavi-api` | 1,024 MB | Adapt Express, preserve session cookies, handle account and project routes, stream chat and export. Keep model-side layout checks working even when preview has a separate handler. |
 | `udbhavi-render` | 2,048 MB | Route `POST /api/preview` here before the general API route. Authenticate, enforce limits, render in memory and return PDF bytes with the existing layout header. Test binary handling, fonts and large headers. |
-| `udbhavi-cleanup` | 256 MB | Run bounded, idempotent expiry batches with a shared lock and retry alarm. Replace the [minute timer](../server/index.ts#L14). Select a schedule compatible with retention and database sleep. |
+| `udbhavi-cleanup` | 256 MB | Run bounded, idempotent expiry batches with a shared lock and retry alarm. Invoke the [one-shot PostgreSQL worker](../server/cleanup.ts). Select a schedule compatible with retention and database sleep. |
 
 ### Region and connectivity
 
@@ -33,9 +33,9 @@ Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) currentl
 
 ### Request and failure behavior
 
-1. **First visit.** Restrict S3 reads to CloudFront through origin access control. Cache immutable assets. Serve the app shell only for website routes. Defer guest creation until deliberate use. Never rewrite API errors to the app shell.
+1. **First visit.** Restrict S3 reads to CloudFront through origin access control. Cache immutable assets. Serve the app shell only for website routes. Serve the sign-in screen without creating a workspace. Never rewrite API errors to the app shell.
 2. **Personal requests.** Disable caching for all API paths, including callbacks, exports and previews. Forward required cookies, query parameters, request methods and headers including `Origin` and `Accept`. Preserve separate `Set-Cookie` headers, status codes and `Cache-Control: no-store`. Test spoofed forwarding headers, direct gateway access, HTTPS and CSRF. Replace the current loopback trust assumption.
-3. **Sign-in.** Store state, one-use handoffs and sessions in PostgreSQL. A callback can reach another function instance. [Guest transfer](AUTHENTICATION.md#server-integration-and-guest-handoff) requires confirmation and must preserve unsaved work on cancellation.
+3. **Sign-in.** Store OAuth state and member sessions in PostgreSQL. Verify callback and logout across workers. See [sign-in](AUTHENTICATION.md).
 4. **Chat.** Use [API Gateway REST response streaming](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html) with a Lambda proxy integration set to `STREAM` and a [streaming handler](https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html). Verify support in the chosen region. Test actual incremental delivery through CloudFront, gateway and adapter. Align origin idle, integration, function and model deadlines. Exercise long exports separately.
 5. **Interrupted edits.** A disconnect can leave a function running. Persist cancellation, turn ownership and result status. Recheck session, cancellation and revision before saving. Reconcile uncertain saves by turn ID. Preserve drafts and avoid automatic provider retries. Replace process-local [chat guards and opening attribution](../server/app.ts#L120) and rate limits with shared state. Treat caches as disposable.
 6. **Capacity.** Set per-function concurrency limits against measured Neon connection, CPU and memory headroom. Throttle expensive routes and signup independently. A preview surge must leave room for sign-in and saving. Show a retry time during overload. Test a stalled database and multiple users sharing one IP.
@@ -75,7 +75,7 @@ Before bootstrap, verify root and operator MFA, a tested recovery path and tempo
 
 Propose [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/what-is-sam.html) for infrastructure as code, pending approval. Review the exact change set and costs before creating resources. Separate provisioning from ordinary application releases.
 
-1. **Pull requests.** Require `verify` from GitHub Actions on an up-to-date PR to main with zero mandatory reviewers. The ruleset is a draft. Check enforcement separately. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Add disposable PostgreSQL, clean and upgrade migrations, provider mocks, infrastructure validation and package tests.
+1. **Pull requests.** Require `verify` from GitHub Actions on an up-to-date PR to main with zero mandatory reviewers. The ruleset is a draft. Check enforcement separately. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Keep disposable PostgreSQL, fresh and upgrade migrations and package tests. Add provider mocks and infrastructure validation.
 2. **Main.** Build once for the chosen Lambda Linux architecture and Node runtime. Include native dependencies, fonts, web assets, migration checksums and the infrastructure revision. Exercise the packaged handlers without network installs. Extend [release scanning](../scripts/check-release.mjs) and verify bundle size, PDF output and streaming. Exclude local data, test dumps and secrets.
 3. **Publish.** Store encrypted, versioned artifacts under immutable keys. Attest the manifest with commit, run, object versions, SHA-256 digests, schema compatibility and dependency inventory. Verify provenance before promotion. Keep the release bucket separate from website assets.
 4. **Promote.** Test the candidate on temporary staging and retain sanitized evidence bound to its manifest. Require an explicit production decision. Promote those exact bytes without rebuilding. Reject stale refs or unverified inputs and serialize releases per environment.

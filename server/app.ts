@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 import { sameContent } from './quality.ts'
 import { randomUUID } from 'node:crypto'
 import helmet from 'helmet'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import {
   chatFull,
@@ -33,18 +33,17 @@ import {
 } from '../shared/resume.ts'
 import { activeCoaching, pendingCoachIndex } from '../shared/coaching.ts'
 import { startCoaching, continueCoaching } from './coaching.ts'
-import { Problem, openStore, lifetime, digest } from './store.ts'
+import { identity, type Delivery } from './auth.ts'
+import { Problem, digest } from './store.ts'
+import type { PostgresStore, Write } from './postgres.ts'
 import type { Generate } from './assistant.ts'
+import type { Attempt } from './modelTurn.ts'
 import { draftResume, suggest } from './orchestrator.ts'
 import { jobTitle } from '../shared/job.ts'
 import { compose, recentLayouts } from './renderQueue.ts'
 import { trackWork } from './turnMetrics.ts'
 
 const title = z.string().trim().min(1).max(72)
-const credentials = z.object({
-  email: z.email().max(254).toLowerCase(),
-  password: z.string().min(12).max(128),
-})
 const id = z.uuid()
 function eventLine(event: ChatEvent) {
   return JSON.stringify(event) + '\n'
@@ -55,7 +54,11 @@ const countEntries = (r: Resume) => entryKeys(r).reduce((n, k) => n + (r[k]?.len
 const intent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rename'), title }),
   z.object({ type: z.literal('thread'), continuation: z.object(threadRef).optional() }),
-  z.object({ type: z.literal('coachingNote'), ...threadRef, note: z.string().trim().max(maxCoachingNote) }),
+  z.object({
+    type: z.literal('coachingNote'),
+    ...threadRef,
+    note: z.string().trim().max(maxCoachingNote),
+  }),
   z.object({ type: z.literal('renameThread'), ...threadRef, title }),
   z.object({ type: z.literal('deleteThread'), ...threadRef }),
   z.object({
@@ -105,38 +108,43 @@ export function clientFiles() {
   })
 }
 
-export function buildApp(dir: string, dev = false, model?: Generate) {
+export function buildApp(store: PostgresStore, dev = false, model?: Generate, delivery?: Delivery) {
   const origin = process.env.PUBLIC_ORIGIN
   if (
     origin &&
     (!URL.canParse(origin) || !origin.startsWith('https://') || new URL(origin).origin !== origin)
   )
     throw new Error('PUBLIC_ORIGIN must be a canonical HTTPS origin without a path or trailing slash.')
-  const store = openStore(dir)
+  const auth = identity(store, origin, delivery)
   const app = express()
   const secure = Boolean(origin)
-  const cookie = secure ? '__Host-studio' : 'studio'
-  const bedrock = process.env.ENABLE_BEDROCK === 'true'
+  const bedrock = process.env.ENABLE_BEDROCK === 'true' && store.aiReady
+  const visualReview = bedrock && process.env.KIMI_VISUAL_REVIEW === 'true'
   const activeChats = new Map<string, AbortController>()
   const previews = recentLayouts()
   // The review comes back from an editable draft. Only credit Kimi for an
   // opening we actually returned to this owner, without retaining draft text.
-  const recentOpenings = new Set<string>()
   const openingKey = (owner: string, text: string) => digest(JSON.stringify([owner, text.trim()]))
-  function rememberOpening(owner: string, text: string) {
+  async function rememberOpening(owner: string, text: string) {
     const key = openingKey(owner, text)
-    recentOpenings.delete(key)
-    if (recentOpenings.size >= 512) recentOpenings.delete(recentOpenings.values().next().value!)
-    recentOpenings.add(key)
+    return store.remember(owner, key)
   }
-  const limiter = (limit: number) =>
-    rateLimit({
+  const limiter = (limit: number, bucket?: string): express.RequestHandler => {
+    // Apply the shared limit on the matched route, including trailing slashes.
+    if (bucket) {
+      return async (req, _res, next) => {
+        await store.hit(bucket + ':' + ipKeyGenerator(req.ip ?? 'unknown'), limit)
+        next()
+      }
+    }
+    return rateLimit({
       windowMs: 60000,
       limit,
       standardHeaders: 'draft-7',
       legacyHeaders: false,
       message: { error: 'Too many requests. Try again in a minute.' },
     })
+  }
   if (secure) app.set('trust proxy', 'loopback')
   app.use(
     helmet({
@@ -162,19 +170,22 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
   })) {
     app.get('/reader/' + name, (_, res) => {
       if (name === 'worker.min.js')
-        res.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+        res.set(
+          'Content-Security-Policy',
+          "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+        )
       res.sendFile(resolve(import.meta.dirname, '../node_modules', asset), { maxAge: '1d' })
     })
   }
   app.get('/health', (_, res) => {
-    store.db.prepare('SELECT 1').get()
+    // Liveness must not wake an idle database.
     res.json({ status: 'ok' })
   })
   const api = express.Router()
   app.use('/api', api)
-  const guests = limiter(20)
+  // Cheap per-process guard before session lookup, including anonymous page views.
   api.use(limiter(240))
-  api.use((req, res, next) => {
+  api.use(async (req, res, next) => {
     res.locals.requestId = randomUUID()
     res.set('X-Request-ID', res.locals.requestId)
     res.set('Cache-Control', 'no-store')
@@ -186,97 +197,58 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       (!req.is('application/json') || (req.headers.origin && req.headers.origin !== expected))
     )
       throw new Problem(403, 'Invalid request origin or format.')
-    if (req.headers['sec-fetch-site'] === 'cross-site')
+    const callback =
+      req.method === 'GET' && /^\/auth\/callback\/(google|github|linkedin)$/.test(req.path)
+    if (req.headers['sec-fetch-site'] === 'cross-site' && !callback)
       throw new Problem(403, 'Cross-site request denied.')
-    const token =
-      req.headers.cookie
-        ?.split(';')
-        .map((s) => s.trim())
-        .find((s) => s.startsWith(cookie + '='))
-        ?.slice(cookie.length + 1) || ''
-    const owner = store.identify(token)
-    res.locals.signIn = (session: string) =>
-      res.cookie(cookie, session, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure,
-        path: '/',
-        maxAge: lifetime,
-      })
-    if (!owner && req.path === '/session' && req.method === 'GET') {
-      return guests(req, res, (error) => {
-        if (error) return next(error)
-        const guest = store.startGuestSession(token)
-        res.locals.signIn(guest.token)
-        res.locals.owner = guest.owner
-        next()
-      })
+    next()
+  })
+  api.use('/auth', auth.routes)
+  api.use(async (req, res, next) => {
+    const login = await auth.resolve(req.headers.cookie)
+    if (!login) {
+      if (req.method === 'GET' && req.path === '/session') {
+        res.json({
+          account: null,
+          auth: auth.options,
+          projects: [],
+          bedrock: false,
+          visualReview: false,
+        })
+        return
+      }
+      throw new Problem(401, 'Sign in to open Studio.')
     }
-    if (!owner) throw new Problem(401, 'Session expired. Reload to sign in.')
-    res.locals.owner = owner
-    res.locals.token = token
+    Object.assign(res.locals, login)
     next()
   })
   api.use(express.json({ limit: '384kb' }))
-  const projectSummaries = store.db.prepare(`SELECT id,title,updated,json_extract(body,'$.version') AS version,
-    CASE WHEN json_extract(body,'$.resume.structure') IS NULL THEN json_extract(body,'$.resume.template') END AS template,
-    json_extract(body,'$.jobCopy') AS jobCopy,
-    json_extract(body,'$.resume.role') AS role, json_array_length(body,'$.threads') AS chats,
-    (SELECT json_extract(t.value,'$.id') FROM json_each(body,'$.threads') t
-      WHERE EXISTS (SELECT 1 FROM json_each(t.value,'$.messages') m
-        WHERE json_extract(m.value,'$.base')=json_extract(body,'$.version')
-        AND json_extract(m.value,'$.change') IS NOT NULL AND json_extract(m.value,'$.status') IS NULL)
-      LIMIT 1) AS reviewThread,
-    EXISTS (SELECT 1 FROM versions WHERE project=projects.id AND version=1 AND reason='Sample résumé') AS sample
-    FROM projects WHERE owner=? ORDER BY updated DESC, rowid DESC`)
-  function sessionFor(owner: string) {
-    return {
-      account: store.account(owner),
-      guestProjects: store.guestWork(owner).length,
+  api.get('/session', async (_, res) => {
+    const dashboard = await store.dashboard(res.locals.owner)
+    res.json({
+      ...dashboard,
+      providers: auth.options.providers,
+      emailAvailable: auth.emailAvailable(dashboard.account.email),
       bedrock,
-      visualReview: bedrock && process.env.KIMI_VISUAL_REVIEW !== 'false',
-      projects: projectSummaries.all(owner).map(({ jobCopy, ...row }) => jobCopy ? { ...row, jobCopy: true } : row),
-    }
+      visualReview,
+    })
+  })
+  function requireFresh(res: Response) {
+    if (!res.locals.fresh)
+      throw new Problem(403, 'For your security, sign out and sign back in before continuing.')
   }
-  api.get('/session', (_, res) => res.json(sessionFor(res.locals.owner)))
-  const clearSession = (res: Response) =>
-    res.clearCookie(cookie, { path: '/', secure, httpOnly: true, sameSite: 'lax' })
-  api.get('/account/export', limiter(3), (_, res) => {
+  api.post('/account/link', limiter(6, 'link'), async (req, res) => {
+    requireFresh(res)
+    await auth.link(req, res)
+  })
+  api.get('/account/export', limiter(3, 'export'), async (_, res) => {
     const { owner } = res.locals
-    const account = store.account(owner)
+    requireFresh(res)
+    const account = await store.account(owner)
     if (!account) throw new Problem(403, 'Sign in to export account data.')
-    // Bound memory to a single project or snapshot and honor response backpressure.
     async function* archive() {
-      yield '{"account":' + JSON.stringify(account) + ',"projects":['
-      let comma = ''
-      const readProject = store.db.prepare('SELECT body FROM projects WHERE owner=? AND id=?')
-      for (const { id } of store.db.prepare('SELECT id FROM projects WHERE owner=?').all(owner)) {
-        const project = readProject.get(owner, id)
-        if (!project) continue
-        yield comma + String(project.body)
-        comma = ','
-      }
-      yield '],"versions":['
-      comma = ''
-      // Never leave a SQLite cursor open across a slow network write.
-      const readVersion = store.db.prepare(
-        'SELECT project,version,reason,created,data FROM versions JOIN projects ON project=projects.id WHERE owner=? AND project=? AND version=?',
-      )
-      for (const { id, latest } of store.db
-        .prepare("SELECT id,json_extract(body,'$.version') AS latest FROM projects WHERE owner=?")
-        .all(owner)) {
-        for (let n = 1; n <= Number(latest); n++) {
-          const version = readVersion.get(owner, id, n)
-          if (!version) break
-          yield comma + JSON.stringify({ ...version, data: JSON.parse(String(version.data)) })
-          comma = ','
-        }
-      }
-      yield (
-        '],"usage":' +
-        JSON.stringify(store.db.prepare('SELECT day,count FROM usage WHERE owner=?').all(owner)) +
-        '}'
-      )
+      yield '{"account":' + JSON.stringify(account)
+      yield* store.archive(owner)
     }
     res.attachment('udbhavi-account.json').type('application/json')
     const stream = Readable.from(archive())
@@ -287,48 +259,22 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     })
     stream.pipe(res)
   })
-  api.delete('/account', limiter(4), async (req, res) => {
+  api.delete('/account', limiter(4, 'delete'), async (req, res) => {
     const { owner, token } = res.locals
-    const account = store.account(owner)
-    if (!account) throw new Problem(403, 'Sign in first.')
-    const { password } = credentials.pick({ password: true }).parse(req.body)
-    if (
-      (await store.login(String(account.email), password)) !== owner ||
-      store.identify(token) !== owner
-    )
-      throw new Problem(401, 'Sign in again.')
-    store.db.prepare('DELETE FROM users WHERE id=?').run(owner)
+    requireFresh(res)
+    if (req.body?.confirm !== 'DELETE') throw new Problem(400, 'Type DELETE to confirm.')
+    await store.deleteAccount(owner, token)
     previews.forget(owner)
-    clearSession(res)
+    auth.clear(res)
     res.json({ ok: true })
   })
-  api.post('/account/:action', limiter(8), async (req, res) => {
-    const { owner, token, signIn } = res.locals
-    switch (req.params.action) {
-      case 'signup': {
-        const { name, email, password } = credentials.extend({ name: title }).parse(req.body)
-        signIn(await store.register(owner, name, email, password, token))
-        return res.json({ok: true, session: sessionFor(owner)})
-      }
-      case 'login': {
-        const { email, password, transfer } = credentials
-          .extend({ transfer: z.boolean().default(false) })
-          .parse(req.body)
-        const destination = await store.login(email, password)
-        signIn(store.switchAccount(owner, token, destination, transfer))
-        return res.json({ok: true, session: sessionFor(destination)})
-      }
-      case 'logout':
-        previews.forget(owner)
-        store.db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token))
-        clearSession(res)
-        break
-      default:
-        throw new Problem(404, 'Unknown action.')
-    }
+  api.post('/account/logout', async (req, res) => {
+    await store.logout(res.locals.token, req.body?.everywhere === true)
+    previews.forget(res.locals.owner)
+    auth.clear(res)
     res.json({ ok: true })
   })
-  api.post('/preview', limiter(90), async (req, res) => {
+  api.post('/preview', limiter(90, 'preview'), async (req, res) => {
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     const resume = schema.parse(req.body)
@@ -339,48 +285,65 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     res.set('X-Studio-Layout', encodeURIComponent(JSON.stringify({ ...layout, pagePlans: undefined })))
     res.type('application/pdf').send(pdf)
   })
-  const checkAccess = (owner: string) => {
+  const checkAccess = () => {
     if (!bedrock) throw new Problem(403, 'Kimi is unavailable here. You can still use Edit.')
-    if (!store.account(owner)) throw new Problem(403, 'Sign in to chat with Kimi.')
   }
   // Reserve one personal turn, but charge every call (including invisible
   // repairs and visual reviews) to the shared provider budget.
   const reserve = (res: Response) => {
     const owner = res.locals.owner
-    let refund: (() => void) | undefined
+    let refund: (() => void | Promise<void>) | undefined
+    const failed = () =>
+      (res.destroyed && !res.writableFinished) || res.statusCode >= 400 || res.locals.failed
+    const refundFailed = async () => {
+      if (failed() && refund) await refund()
+    }
     res.once('close', () => {
-      if (!res.writableFinished || res.statusCode >= 400 || res.locals.failed) refund?.()
+      void refundFailed().catch(() => console.error('Personal usage refund failed'))
     })
-    return () => {
-      checkAccess(owner)
-      const release = store.reserve(owner, !refund)
+    return async (attempt: Attempt) => {
+      checkAccess()
+      const release = await store.reserve(
+        owner,
+        !refund,
+        res.locals.token,
+        res.locals.turn,
+        res.locals.lease,
+        attempt,
+      )
       if (refund) return
       refund = release
-      return () => {
-        release()
+      await refundFailed()
+      return async () => {
+        await release()
         refund = undefined
       }
     }
   }
-  api.post('/design', limiter(6), async (req, res) => {
+  api.post('/design', limiter(6, 'design'), async (req, res) => {
     const { resume } = z.object({ resume: schema }).strict().parse(req.body)
     const controller = new AbortController()
     res.once('close', () => controller.abort())
-    checkAccess(res.locals.owner)
+    checkAccess()
     try {
       const reply = await trackWork('draft', controller.signal, () =>
         suggest(resume, designRequest, [], reserve(res), model, {
-          allowImages: false, signal: controller.signal,
-        }))
+          allowImages: false,
+          signal: controller.signal,
+        }),
+      )
       if (!reply.designOnly || !reply.change) throw new Problem(422, reply.text)
-      rememberOpening(res.locals.owner, reply.text)
+      await rememberOpening(res.locals.owner, reply.text)
       res.json({ resume: applyChange(resume, reply.change), text: reply.text })
     } catch (error) {
       if (error instanceof Problem) throw error
-      throw new Problem(422, 'I couldn’t fit this layout. Your text is unchanged. Try again or keep this design.')
+      throw new Problem(
+        422,
+        'I couldn’t fit this layout. Your text is unchanged. Try again or keep this design.',
+      )
     }
   })
-  api.post('/draft', limiter(6), async (req, res) => {
+  api.post('/draft', limiter(6, 'draft'), async (req, res) => {
     const { allowImages, ...input } = z
       .object({
         mode: z.enum(['draft', 'import']),
@@ -401,10 +364,10 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       const draft = await trackWork('draft', controller.signal, () =>
         draftResume(input, reserve(res), model, {
           signal: controller.signal,
-          allowImages,
+          allowImages: visualReview && allowImages !== false,
         }),
       )
-      rememberOpening(res.locals.owner, draft.opening ?? draft.text)
+      await rememberOpening(res.locals.owner, draft.opening ?? draft.text)
       res.json(draft)
     } catch (error) {
       if (error instanceof Problem) throw error
@@ -414,7 +377,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       )
     }
   })
-  api.post('/projects', (req, res) => {
+  api.post('/projects', async (req, res) => {
     const data = z
       .object({
         title,
@@ -424,50 +387,53 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         jobDescription: z.string().trim().min(1).max(12000).optional(),
       })
       .parse(req.body)
-    if (data.jobDescription) checkAccess(res.locals.owner)
+    if (data.jobDescription) checkAccess()
     const r = data.resume ?? blank()
     res.json(
-      store.create(res.locals.owner, data.title, r, {
-        review: data.review,
-        jobDescription: data.jobDescription,
-        kimiReview: !!data.review && recentOpenings.has(openingKey(res.locals.owner, data.review)),
-        opening: data.coach && !bedrock ? startCoaching(r) : undefined,
-      }),
+      await store.create(
+        res.locals.owner,
+        data.title,
+        r,
+        {
+          review: data.review,
+          jobDescription: data.jobDescription,
+          kimiReview:
+            !!data.review &&
+            (await store.remembered(res.locals.owner, openingKey(res.locals.owner, data.review))),
+          opening: data.coach && !bedrock ? startCoaching(r) : undefined,
+        },
+        { token: res.locals.token },
+      ),
     )
   })
   const project = (req: Request, res: Response) => store.get(res.locals.owner, id.parse(req.params.id))
-  api.get('/projects/:id', (req, res) => {
-    const original = project(req, res)
+  api.get('/projects/:id', async (req, res) => {
+    const original = await project(req, res)
     const turn = req.query.copyTurn
-    res.json((turn && store.copiedTurn(res.locals.owner, id.parse(turn))) || original)
+    res.json((turn && (await store.copiedTurn(res.locals.owner, id.parse(turn)))) || original)
   })
-  api.get('/projects/:id/history', (req, res) => {
-    const p = project(req, res)
-    res.json(
-      store.db
-        .prepare('SELECT version,reason,created FROM versions WHERE project=? ORDER BY version DESC')
-        .all(p.id),
-    )
+  api.get('/projects/:id/history', async (req, res) => {
+    res.json(await store.history(res.locals.owner, id.parse(req.params.id)))
   })
-  function savedResume(p: Project, target: number) {
-    const row = store.db
-      .prepare('SELECT data FROM versions WHERE project=? AND version=?')
-      .get(p.id, target)
-    if (!row) throw new Problem(404, 'Version not found.')
-    return schema.parse(JSON.parse(String(row.data)))
+  async function savedResume(owner: string, projectId: string, target: number) {
+    return schema.parse(await store.versionData(owner, projectId, target))
   }
-  api.get('/projects/:id/history/:version', (req, res) => {
-    res.json(savedResume(project(req, res), version.parse(Number(req.params.version))))
-  })
-  api.delete('/projects/:id', (req, res) => {
-    const p = project(req, res)
-    if (
-      Number(
-        store.db.prepare('SELECT COUNT(*) AS n FROM projects WHERE owner=?').get(res.locals.owner)?.n,
-      ) < 2
+  api.get('/projects/:id/history/:version', async (req, res) => {
+    res.json(
+      await savedResume(
+        res.locals.owner,
+        id.parse(req.params.id),
+        version.parse(Number(req.params.version)),
+      ),
     )
-      throw new Problem(409, 'Create another résumé before deleting this one.')
-    store.db.prepare('DELETE FROM projects WHERE id=? AND owner=?').run(p.id, res.locals.owner)
+  })
+  api.delete('/projects/:id', async (req, res) => {
+    await store.remove(
+      res.locals.owner,
+      id.parse(req.params.id),
+      res.locals.token,
+      version.optional().parse(req.body?.rowRevision),
+    )
     previews.forget(res.locals.owner)
     res.json({ ok: true })
   })
@@ -476,18 +442,25 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
     const action = intent.parse(req.body)
     const streaming = action.type === 'chat' && action.ai && req.get('Accept') === chatStream
     const base = version.parse(req.body.version)
-    let p = store.get(owner, id.parse(req.params.id), action.type === 'chat' ? undefined : base)
+    const p = await store.get(owner, id.parse(req.params.id), action.type === 'chat' ? undefined : base)
+    const expected = version.optional().parse(req.body.rowRevision)
+    function checkRevision() {
+      if (p.rowRevision !== undefined && p.rowRevision !== expected)
+        throw new Problem(409, 'This project changed. Reload to see the latest version.')
+    }
+    if (action.type !== 'chat') checkRevision()
+    const write: Write = { token: res.locals.token, source: p }
     let reason: string | undefined
     const thread = (p: Project, key: string) => {
       const t = p.threads.find((t) => t.id === key)
       if (!t) throw new Problem(409, 'The list of chats changed. Load the latest version to continue.')
       return t
     }
-    const editableThread = (ref: { thread: string; revision?: number }) => {
+    const editableThread = async (ref: { thread: string; revision?: number }) => {
       const t = thread(p, ref.thread)
       if (ref.revision !== undefined && ref.revision !== (t.revision ?? 0))
         throw new Problem(409, 'This conversation changed. Reload before continuing.')
-      if (activeChats.has(t.id))
+      if (activeChats.has(t.id) || (await store.active(owner, t.id)))
         throw new Problem(409, 'A reply is in progress in this chat. Try again when it finishes.')
       return t
     }
@@ -499,7 +472,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
       case 'thread': {
         if (p.threads.length >= maxThreads)
           throw new Problem(409, 'Open All chats and delete an old chat to make room for a new one.')
-        const from = action.continuation && editableThread(action.continuation)
+        const from = action.continuation && (await editableThread(action.continuation))
         if (from?.messages.some((m) => m.change && !m.status && m.base === base))
           throw new Problem(409, 'Apply or discard the pending change before continuing.')
         // A continuation carries explicitly saved context only. Do not copy earlier
@@ -512,33 +485,33 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         break
       }
       case 'coachingNote': {
-        checkAccess(owner)
-        const t = editableThread(action)
+        checkAccess()
+        const t = await editableThread(action)
         t.coachingNote = action.note || undefined
         t.revision = action.revision + 1
         break
       }
       case 'renameThread': {
-        const t = editableThread(action)
+        const t = await editableThread(action)
         t.title = action.title
         t.revision = action.revision + 1
         break
       }
       case 'deleteThread': {
-        const t = editableThread(action)
+        const t = await editableThread(action)
         p.threads = p.threads.filter((item) => item !== t)
         if (!p.threads.length) p.threads.push(newChat())
         break
       }
       case 'guide': {
-        const t = editableThread(action)
+        const t = await editableThread(action)
         t.skipped = action.skipped
         t.revision = (t.revision ?? 0) + 1
         break
       }
       case 'target': {
-        checkAccess(owner)
-        const t = editableThread(action)
+        checkAccess()
+        const t = await editableThread(action)
         if (t.messages.some((m) => m.change && !m.status && m.base === base))
           throw new Problem(409, 'Apply or discard the pending change before switching jobs.')
         if (action.copyTitle) {
@@ -546,7 +519,13 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           // Snapshot the server's version, never the displayed proposal. The posting
           // belongs to the new thread from creation, even if the client disconnects.
           res.json(
-            store.create(owner, action.copyTitle, p.resume, { jobDescription: action.jobDescription, originalId: p.id }),
+            await store.create(
+              owner,
+              action.copyTitle,
+              p.resume,
+              { jobDescription: action.jobDescription, originalId: p.id },
+              write,
+            ),
           )
           return
         }
@@ -572,7 +551,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         p.resume = action.resume
         break
       case 'reverseEdit': {
-        const t = editableThread(action)
+        const t = await editableThread(action)
         const message = t.messages.findLast((m) => editShortcut(m, base) === action.direction)
         if (!message || t.messages.some((m) => m.change && !m.status && m.base === base))
           throw new Problem(
@@ -581,7 +560,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           )
         // Both directions restore the preceding snapshot. Each reversal
         // creates another version, so the two exact documents alternate.
-        p.resume = savedResume(p, base - 1)
+        p.resume = await savedResume(owner, p.id, base - 1)
         const redo = action.direction === 'redo'
         message.status = redo ? 'applied' : 'undone'
         if (redo) {
@@ -593,7 +572,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         break
       }
       case 'restore': {
-        const saved = savedResume(p, action.target)
+        const saved = await savedResume(owner, p.id, action.target)
         if (action.field) {
           const next = schema.safeParse(recoverField(p.resume, saved, action.field))
           if (!next.success)
@@ -617,7 +596,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         break
       }
       case 'reply': {
-        const t = editableThread(action)
+        const t = await editableThread(action)
         const msg = t.messages[action.index]
         if (!msg?.change || msg.status || msg.base !== base)
           throw new Problem(409, 'Suggestion is no longer current.')
@@ -666,12 +645,12 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         break
       }
       case 'chat': {
-        let t = thread(p, action.thread)
-        if (action.ai) checkAccess(owner)
+        const t = thread(p, action.thread)
+        if (action.ai) checkAccess()
         // A response can be lost after commit. A replay returns today's project
         // (including any subsequent Undo) without reserving another AI attempt.
         const requestHash = action.turnId && digest(JSON.stringify({ base, action }))
-        const copy = action.turnId && store.copiedTurn(owner, action.turnId)
+        const copy = action.turnId && (await store.copiedTurn(owner, action.turnId))
         if (copy) {
           if (copy.originalId !== p.id || copy.copyTurn.hash !== requestHash)
             throw new Problem(409, 'This request changed. Reload before continuing.')
@@ -685,6 +664,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           res.json(p)
           return
         }
+        checkRevision()
         if (p.version !== base)
           throw new Problem(409, 'This project changed. Reload to see the latest version.')
         if (action.revision !== undefined && action.revision !== (t.revision ?? 0))
@@ -697,7 +677,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         const context = t.messages.slice(t.contextStart ?? 0)
         const clarify = action.ai && clarifyDestination(action.text, context)
         const plan = action.ai && !clarify ? copyPlan(action.text, context, t.jobDescription) : undefined
-        if (plan && t.messages.some(m => m.change && !m.status && m.base === base))
+        if (plan && t.messages.some((m) => m.change && !m.status && m.base === base))
           throw new Problem(409, 'Apply or discard the pending change before making a copy.')
         const protect = protectOriginal(action.text)
         const resending = action.ai && action.text === unansweredRequest(context)
@@ -714,17 +694,33 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         const detach = forgetsJob(action.text)
         if (detach && t.messages.some((m) => m.change && !m.status && m.base === base))
           throw new Problem(409, 'Apply or discard the current suggestion before removing the posting.')
-        const previousRevision = t.revision
-        const previousMessages = JSON.stringify(t.messages)
         const controller = new AbortController()
-        activeChats.set(t.id, controller)
-        const release = () => {
-          if (activeChats.get(t.id) === controller) activeChats.delete(t.id)
-        }
+        write.signal = controller.signal
         res.once('close', () => {
           controller.abort()
-          release()
+          if (activeChats.get(t.id) === controller) activeChats.delete(t.id)
+          if (
+            write.turn &&
+            write.lease &&
+            (!res.writableFinished || res.locals.failed || res.statusCode >= 400)
+          )
+            void store
+              .interrupt(owner, write.turn, write.lease)
+              .catch(() => console.error('Turn release failed'))
         })
+        {
+          if (!action.turnId || !requestHash)
+            throw new Problem(400, 'Reload Studio before sending a message.')
+          const turn = action.turnId
+          const lease = await store.claim(owner, p, t.id, turn, requestHash, write.token)
+          write.lease = res.locals.lease = lease
+          write.turn = res.locals.turn = turn
+          if (res.destroyed) {
+            await store.interrupt(owner, turn, lease)
+            return
+          }
+        }
+        activeChats.set(t.id, controller)
         const writeEvent = (event: ChatEvent) => {
           if (!streaming || res.destroyed) return
           if (!res.headersSent) {
@@ -738,38 +734,56 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         const onResetStream = () => writeEvent({ resetStream: true })
         try {
           if (clarify) {
-            reply = { chooseDestination: true, text: 'Which résumé should I work on? Open the intended file in Your résumés, or say “make a new copy” or “edit this one”. Nothing has changed.' }
+            reply = {
+              chooseDestination: true,
+              text: 'Which résumé should I work on? Open the intended file in Your résumés, or say “make a new copy” or “edit this one”. Nothing has changed.',
+            }
           } else if (action.ai && reviewDecision(action.text) !== undefined) {
             reply = { text: 'There’s no current preview to apply. Which part would you like to change?' }
-          } else if (plan && !plan.pasted && (!plan.edit || (!plan.job && /\b(?:this|that|the) (?:job|posting|position)\b/i.test(plan.intro)))) {
-            reply = { text: plan.job ? 'Which part of your experience would you like to highlight?' : 'What would you like to change in this copy? You can paste a job description here.' }
-          } else reply = await trackWork('chat', controller.signal, () =>
-            suggest(
-              p.resume,
-              plan ? (plan.intro || 'How well do I match this job?') : action.text,
-              reset || plan ? [] : resending ? context.slice(0, -2) : context,
-              action.ai ? (() => {
-                const charge = reserve(res)
-                return () => { usedModel = true; return charge() }
-              })() : undefined,
-              model,
-              {
-                version: base,
-                skipped: t.skipped,
-                tool: action.tool,
-                reviewFirst: !!plan || protect || action.direct === false,
-                copyScope: plan?.summary ? 'summary' : plan ? 'copy' : undefined,
-                coachingNote: reset ? undefined : t.coachingNote,
-                jobDescription: reset || detach ? undefined : plan?.job ?? t.jobDescription,
-                allowImages: action.allowImages,
-                measuredLayout: (resume) => previews.read(owner, resume),
-                progress,
-                onDelta: plan || protect ? undefined : onDelta,
-                onResetStream,
-                signal: controller.signal,
-              },
-            ),
-          )
+          } else if (
+            plan &&
+            !plan.pasted &&
+            (!plan.edit ||
+              (!plan.job && /\b(?:this|that|the) (?:job|posting|position)\b/i.test(plan.intro)))
+          ) {
+            reply = {
+              text: plan.job
+                ? 'Which part of your experience would you like to highlight?'
+                : 'What would you like to change in this copy? You can paste a job description here.',
+            }
+          } else
+            reply = await trackWork('chat', controller.signal, () =>
+              suggest(
+                p.resume,
+                plan ? plan.intro || 'How well do I match this job?' : action.text,
+                reset || plan ? [] : resending ? context.slice(0, -2) : context,
+                action.ai
+                  ? (() => {
+                      const charge = reserve(res)
+                      return (attempt: Attempt) => {
+                        usedModel = true
+                        return charge(attempt)
+                      }
+                    })()
+                  : undefined,
+                model,
+                {
+                  version: base,
+                  skipped: t.skipped,
+                  tool: action.tool,
+                  reviewFirst: !!plan || protect || action.direct === false,
+                  copyScope: plan?.summary ? 'summary' : plan ? 'copy' : undefined,
+                  coachingNote: reset ? undefined : t.coachingNote,
+                  jobDescription: reset || detach ? undefined : (plan?.job ?? t.jobDescription),
+                  allowImages: visualReview && action.allowImages !== false,
+                  measuredLayout: (resume) => previews.read(owner, resume),
+                  progress,
+                  onDelta: plan || protect ? undefined : onDelta,
+                  onResetStream,
+                  signal: controller.signal,
+                },
+              ),
+            )
         } catch (error) {
           if (error instanceof Problem) throw error
           if (error instanceof z.ZodError) {
@@ -787,37 +801,51 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
             422,
             'I couldn’t finish that request. Your résumé is unchanged. Please try again.',
           )
-        } finally {
-          release()
         }
         if (res.destroyed) return
-        if (store.identify(res.locals.token) !== owner)
-          throw new Problem(401, 'Your session expired. Sign in again before continuing.')
-        p = store.get(owner, p.id, base)
-        t = thread(p, action.thread)
-        if (t.revision !== previousRevision || JSON.stringify(t.messages) !== previousMessages)
-          throw new Problem(409, 'This conversation changed. Reload before continuing.')
-        reply.text = reply.text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/\b(?:the )?supplied rows\b/gi, 'your résumé')
+        reply.text = reply.text
+          .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+          .replace(/\b(?:the )?supplied rows\b/gi, 'your résumé')
         if (plan) {
           // One atomic insert after verification. Never save the source, even
           // when the model claims to have applied an edit or refuses to copy.
           const suffix = plan.label || (plan.job ? 'Job' : 'Copy')
-          const name = plan.label ? jobTitle(plan.label) : p.title.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
+          const name = plan.label
+            ? jobTitle(plan.label)
+            : p.title.slice(0, 69 - suffix.length).trimEnd() + ' · ' + suffix
           const text = reply.change
-            ? (plan.summary ? 'Here’s a new summary to review in your copy.' : 'Here’s a change to review in your copy.')
+            ? plan.summary
+              ? 'Here’s a new summary to review in your copy.'
+              : 'Here’s a change to review in your copy.'
             : /(?:cannot|can’t|can't|unable to).{0,35}copy/i.test(reply.text)
-              ? 'What would you like to change in this copy?' : reply.text
-          const created = store.create(owner, name, p.resume, {
-            originalId: p.id,
-            jobDescription: plan.job,
-            copyTurn: action.turnId && requestHash ? { id: action.turnId, hash: requestHash } : undefined,
-            conversation: [
-              { from: 'you', text: action.text },
-              { ...reply, from: 'studio', text: 'Your original is unchanged. ' + text, base: 1,
-                provider: usedModel ? 'kimi' : undefined, turnId: action.turnId, requestHash, reviewOnly: !!reply.change,
-                before: reply.change ? readField(p.resume, reply.change) : undefined },
-            ],
-          })
+              ? 'What would you like to change in this copy?'
+              : reply.text
+          const created = await store.create(
+            owner,
+            name,
+            p.resume,
+            {
+              originalId: p.id,
+              jobDescription: plan.job,
+              copyTurn:
+                action.turnId && requestHash ? { id: action.turnId, hash: requestHash } : undefined,
+              conversation: [
+                { from: 'you', text: action.text },
+                {
+                  ...reply,
+                  from: 'studio',
+                  text: 'Your original is unchanged. ' + text,
+                  base: 1,
+                  provider: usedModel ? 'kimi' : undefined,
+                  turnId: action.turnId,
+                  requestHash,
+                  reviewOnly: !!reply.change,
+                  before: reply.change ? readField(p.resume, reply.change) : undefined,
+                },
+              ],
+            },
+            write,
+          )
           if (streaming && res.headersSent) res.end(eventLine({ project: created }))
           else res.json(created)
           return
@@ -863,7 +891,7 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
         break
       }
     }
-    const saved = store.save(owner, p, reason)
+    const saved = await store.save(owner, p, reason, write)
     if (streaming && res.headersSent) res.end(eventLine({ project: saved }))
     else res.json(saved)
   })
@@ -894,7 +922,13 @@ export function buildApp(dir: string, dev = false, model?: Generate) {
           kind: e instanceof Error ? e.name : 'Unknown',
         }),
       )
-      fail(500, 'Could not complete this action. Reference ' + requestId, requestId)
+      fail(
+        503,
+        _req.method === 'GET'
+          ? 'Studio couldn’t load your data. Try again shortly.'
+          : 'Studio couldn’t confirm this change. Keep your draft and check the latest version before trying again.',
+        requestId,
+      )
     }
   })
   return { app, store }

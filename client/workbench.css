@@ -1360,14 +1360,7 @@ dialog.wide:has(.review) {
   text-underline-offset: 3px;
 }
 .image-choice,
-.transfer {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  flex-direction: row;
-}
-.image-choice input,
-.transfer input {
+.image-choice input {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -1508,3 +1501,21 @@ header :focus-visible {
 .pdf-check li + li {margin-top:8px;}
 .pdf-check details {border-top:1px solid var(--border);padding-top:5px;}
 .pdf-check pre {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:14px;border-radius:10px;font:13px/1.6 Inter,sans-serif;}
+
+.sign-in-methods {
+  display: grid;
+  gap: 6px;
+  border-block: 1px solid var(--border);
+  padding-block: 14px;
+  font-size: 14px;
+}
+.sign-in-methods > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+.sign-in-methods span {
+  color: var(--muted);
+  font-size: 13px;
+}

@@ -1,6 +1,6 @@
 # Udbhavi Studio · Product and engineering plan
 
-For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Port storage to PostgreSQL for Neon first, then implement hosted sign-in and the Lambda release path. The product milestones below describe the existing app and its evaluation goals.
+For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Development uses [PostgreSQL](POSTGRES.md) and [member sign-in](AUTHENTICATION.md). Three live social providers have returned successfully on loopback. Hosted verification and Lambda packaging follow. The product milestones below describe the existing app and its evaluation goals.
 
 **First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original. For a summary of features, challenges solved, timeline and a demo script, see the [showcase & engineering story](SHOWCASE.md).
 
@@ -28,13 +28,13 @@ The [first plan](https://github.com/LokeshGoswami2003/udbhavi/blob/main/docs/PLA
 | --- | --- |
 | One TypeScript application, separate client, server and shared modules | One Windows install and a common schema. Node serves the built site and API under the same origin. Extract services only when measured workload warrants it. |
 | Keep the real PDF central | PDFKit draws structured data directly with embedded fonts. PDF.js displays those bytes. This removes a local TeX installation and a server compiler. Existing .tex projects and exact LaTeX typography require a later adapter. |
-| New accounts and SQLite | A local user can try the product with no identity tenant, database server or cloud bill. Existing Auth0 identities and MongoDB documents do not migrate automatically. Revisit managed identity before opening signups to strangers. |
+| Member workspaces | A verified identity opens a PostgreSQL workspace with one sample. Validate email delivery and real provider returns in staging. |
 | Review edits before changing a document | A model response has no ability to write arbitrary paths, execute code or choose a user. A changed document invalidates pending suggestions. Restore creates a fresh revision. |
 | Browser extraction | Raw PDF and DOCX files stay on the device. The optional AI step sends extracted text and detected addresses to Bedrock through the app server. Creating a project stores the reviewed fields. Text, edits and chat are still personal data on the app server. |
 
 ## Design and navigation
 
-Offer import, guided setup, the template gallery and the fictional sample on a new guest’s first visit. Reopen the latest project on return. The document is the main visual. A short sample conversation teaches the interaction without a tutorial. Keep project switching and export in the header, conversation and direct editing on the left, and document presentation controls on the right.
+After sign-in, offer import, guided setup, templates and the fictional sample.
 
 | Surface | Primary action | Recovery |
 | --- | --- | --- |
@@ -44,20 +44,20 @@ Offer import, guided setup, the template gallery and the fictional sample on a n
 | Source | Edit validated résumé JSON, with live preview and Ctrl + S | Keep the last valid PDF when there is a syntax or schema error. |
 | Preview | Template, spacing, page navigation, zoom, full view, export | Show page count and rendering errors. Disable export while a new PDF is pending. |
 | History | See the version, reason and timestamp | Restore without erasing more recent work. Add a full side-by-side comparison next. |
-| Account | Convert a guest workspace, sign in, view name and email, sign out | Add verified email, recovery, account export and deletion before public signup. |
+| Account | Sign in, connect social sign-in methods, export data, sign out on one or all devices, delete account | Validate live provider linking and recovery before release. |
 
 **Design system.** Use Inter for controls and body copy, Source Serif 4 for the wordmark, dialog titles and Editorial names. The eight-petal mark identifies the assistant. Evergreen #165944 is for primary actions and selection. Ink #1E2725 on white carries reading text. Pale green marks proposed wording, warm rose marks the original, with explicit text actions for clarity. The preview sits on #E2E6E5 with a quiet paper shadow. Keep icon controls compact, align content to a 4 px rhythm and reserve round pills for suggested commands. The resizable left pane starts at 39% of desktop width. The full A4 page fits within the remaining height and width. Below 760 px, Chat, Edit and Preview share one screen. Design improvements to verify include larger touch targets, keyboard navigation, screen-reader order for selectable PDF text and contrast checks at 200% browser zoom.
 
 ## Engineering layout
 
-The diagram and request paths describe the current local implementation. See the [hosted request flow](AWS-ROLLOUT.md#target-architecture) for changes to guest creation, storage and PDF rendering.
+The local API runs Better Auth and requires PostgreSQL. See the [launch plan](ROLLOUT.md).
 
 ~~~mermaid
 flowchart LR
   F[Local PDF / DOCX / TXT / JSON] --> R[Review in browser]
   R --> U[React workspace]
   U -->|HTTPS and session cookie| A[Express API]
-  A -->|owner and version checks| D[(SQLite)]
+  A -->|owner and version checks| D[(PostgreSQL)]
   A --> P[PDFKit and embedded fonts]
   P --> B[PDF bytes]
   B --> V[PDF.js canvas and selectable text]
@@ -69,16 +69,16 @@ flowchart LR
   G --> U
 ~~~
 
-**Document model.** The résumé stores name, professional title, contact, summary, experience, projects, education, skills, awards and credentials, career stage, template, spacing, accent color, typeface and preferred first section. Entries can have a title, subtitle, dates, bullet lines and a reference link. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. SQLite commits the current project and immutable snapshot together.
+**Document model.** The résumé stores name, professional title, contact, summary, experience, projects, education, skills, awards and credentials, career stage, template, spacing, accent color, typeface and preferred first section. Entries can have a title, subtitle, dates, bullet lines and a reference link. The schema in [shared/resume.ts](../shared/resume.ts) validates imports and writes. IDs belong to accounts, projects and threads. The initial version number is 1. Chats hold proposals with the base version and original field. Applying a change runs on the server using the stored proposal. A stale write returns HTTP 409. PostgreSQL commits the current project and immutable snapshot together.
 
 | Storage | Current contents | Scaling step |
 | --- | --- | --- |
-| users, sessions | Optional email and password hash, random session token digest, expiry | Map verified identity issuer and subject to stable user IDs. Require proof before linking accounts. |
-| projects | Owner, title, résumé and threads in a JSON record, updated time | Move hosted projects to PostgreSQL JSONB with a separate row revision before scaling out. Split messages later if needed. |
+| Users and sessions | Better Auth identity, expiry and revocation, linked to a stable owner ID |
+| projects | Owner, title, résumé and threads in a JSON record, updated time | PostgreSQL uses JSONB with a separate row revision. Split messages later if needed. |
 | versions | Project, version, timestamp, reason and full résumé snapshot | Add parent lineage, renderer revision and template version for faithful historical reproduction. |
 | usage | Count per user per UTC day | Record units and actual cost, enforce a monthly spend ceiling, alert on anomalies. Keep content out of telemetry. |
 
-**Request boundaries.** GET /api/session starts a guest workspace or returns an existing account. POST /api/account/signup, login and logout control sessions. POST /api/draft returns structured fields for optional AI drafting or extraction without creating a project. POST /api/projects creates a new document. GET, POST and DELETE /api/projects/:id read, mutate and remove owned projects. The action union covers save, rename, thread, chat, reply and restore. GET /api/projects/:id/history lists versions. POST /api/preview accepts a validated draft and returns an uncached PDF. GET /health checks the process and database.
+**Request boundaries.** The signed-out session check returns sign-in options only. Workspace requests require a valid member session. Writes also check ownership and project revision.
 
 **Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. The legacy single-host pilot uses a TLS proxy. The proposed hosted API uses API Gateway. Logs should contain request IDs, error classes, timings and token counts only. The [legacy runbook](DEPLOYMENT.md) describes the single-host workflow.
 

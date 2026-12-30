@@ -295,6 +295,7 @@ const editRules = [
 ].join('\n')
 
 const draftRules = [
+  'Keep each stated volunteer role and its organization, dates and tasks. Label it as volunteer work, even when it appears alongside paid experience. Respect all requests to leave details out.',
   rules,
   'For rough notes, omit relative dates like last year and ask for the calendar year. Do not repeat a skill as its own label. Ask about a single fact in everyday language. Keep employment titles verbatim, including when a different target job is mentioned. Leave role empty if unclear. Reuse the applicant’s own words in skills. Omit guesses, denied skills and details the person wants kept private. Keep the credential, issuer and date together on one line. Preserve spoken languages and each additional section under its own heading.',
   'Return {"text":"Brief review note or one useful question","resume":{"name":"","role":"","contact":"","summary":"","experience":[],"projects":[],"education":[],"skills":"","credentials":""}}. Use these keys plus the optional custom sections and titles described below. Each list contains entry objects. Skills and credentials are strings. Contact is a | separated string of verbatim items, including supplied personal profile URLs. Copy names and links exactly. Never manufacture placeholders.',
@@ -308,6 +309,7 @@ const draftRules = [
   'Use skills as one string with separate labeled lines such as Languages: … and Infrastructure: …, grounded in the notes. Keep multiword terms intact. Separate credentials with newlines. For students or researchers, omit an unnecessary summary if it would repeat material. For role, use only exact title words written in the source (never add words like Candidate, Specialist, Representative, or Aspiring) or leave role empty. Use proper capitalization for names, target titles and job titles even when rough notes are written in lowercase. Ask one specific question about the most important missing evidence in text. Never put template, style or order keys inside resume.',
 ].join('\n')
 
+export type TokenUsage = { inputTokens?: number; outputTokens?: number }
 export type ModelInput = {
   system: string
   context: Record<string, unknown>
@@ -315,6 +317,7 @@ export type ModelInput = {
   signal?: AbortSignal
   timeoutMs?: number
   maxTokens: number
+  onUsage?: (usage: TokenUsage) => void
   onDelta?: (delta: string) => void
 }
 export type Generate = (input: ModelInput) => Promise<string>
@@ -467,7 +470,7 @@ export function designPrompt(r: Resume, request: string, layout: Layout): ModelI
   }
 }
 
-export const generate: Generate = async ({ system, context, maxTokens, images, signal, timeoutMs, onDelta }) => {
+export const generate: Generate = async ({ system, context, maxTokens, images, signal, timeoutMs, onDelta, onUsage }) => {
   const bedrock = createAmazonBedrock({
     region: process.env.AWS_REGION || 'ap-south-1',
     credentialProvider: credentials,
@@ -512,6 +515,7 @@ export const generate: Generate = async ({ system, context, maxTokens, images, s
         const delta = extractor.push(part.text)
         if (delta) onDelta(delta)
       }
+      onUsage?.(await stream.totalUsage)
       if ((await stream.finishReason) === 'length')
         throw new Problem(422, 'I couldn’t finish that in one reply. Try one section at a time.')
       return text
@@ -525,6 +529,7 @@ export const generate: Generate = async ({ system, context, maxTokens, images, s
       maxRetries: 0,
     })
     const result = await agent.generate({ prompt, abortSignal })
+    onUsage?.(result.totalUsage)
     if (result.finishReason === 'length')
       throw new Problem(422, 'I couldn’t finish that in one reply. Try one section at a time.')
     return result.text

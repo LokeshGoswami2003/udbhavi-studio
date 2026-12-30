@@ -344,9 +344,7 @@ main > .task-strip { position: fixed; z-index: 12; top: 0; width: 100%; }
 .library-name small { margin-top: 3px; }
 .library-chats, .library-row time { font-weight: 420; color: var(--muted); font-size: 13px; min-width: 96px; text-align: right; }
 .library-row time { min-width: 152px; font-variant-numeric: tabular-nums; }
-.empty-library, .guest-copy, .no-results { color: var(--muted); font-size: 14px; }
-.guest-copy { margin-top: 24px; font-size: 13px; }
-.guest-copy button { padding: 4px; color: var(--green); text-decoration: underline; }
+.empty-library, .no-results { color: var(--muted); font-size: 14px; }
 .no-results { min-height: 94px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 16px; }
 .is-compact .library-filter { width: 100%; }
 .is-compact .library-rows { max-height: min(36dvh, 345px); overflow: auto; }
@@ -532,8 +530,3 @@ header .home-link:hover { background: #ffffff1c; }
 }
 
 .layout-note b { display: block; font-weight: 600; line-height: 1.5; margin-bottom: 4px; }
-
-.password-field > div { position: relative; margin-top: 6px; }
-.password-field input:not([hidden]) { padding-right: 46px; min-height: 44px; }
-.password-field button { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; }
-.password-field button:hover { color: var(--green); background: var(--mint); }

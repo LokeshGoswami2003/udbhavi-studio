@@ -48,8 +48,6 @@ import {
   LoaderCircle,
   MessageCircleQuestion,
   PanelsTopLeft,
-  Eye,
-  EyeOff,
   ArrowDown,
   ChevronUp,
 } from 'lucide-react'
@@ -215,27 +213,6 @@ export function Dialog({
     </dialog>
     {confirming && <DiscardDialog keep={() => confirmClose(false)} discard={() => { confirmClose(false); close() }} />}
     </>
-  )
-}
-
-export function PasswordField({ signup, confirm = false }: { signup: boolean; confirm?: boolean }) {
-  const id = useId()
-  const [shown, reveal] = useState(false)
-  return (
-    <div className="password-field">
-      <label htmlFor={id}>
-        {confirm ? 'Confirm password' : signup ? 'Password · 12 characters minimum' : 'Password'}
-      </label>
-      <div>
-        <input id={id} type={shown ? 'text' : 'password'} name={confirm ? 'confirmPassword' : 'password'}
-          required minLength={12} maxLength={128} autoComplete={signup ? 'new-password' : 'current-password'} />
-        <button type="button" className="icon"
-          aria-label={(shown ? 'Hide' : 'Show') + (confirm ? ' confirmation' : '') + ' password'}
-          aria-controls={id} onClick={() => reveal(!shown)}>
-          {shown ? <EyeOff /> : <Eye />}
-        </button>
-      </div>
-    </div>
   )
 }
 
@@ -788,7 +765,6 @@ type ChatProps = {
   firstMessage?: string
   originalLink?: () => void
   sampleKimi?: boolean
-  signIn?: () => void
   settings: () => void
   upload: () => void
   action: (body: object, controls?: ChatControls) => Promise<boolean>
@@ -829,7 +805,6 @@ export function Chat({
   firstMessage,
   originalLink,
   sampleKimi,
-  signIn,
   upload,
   action,
   pages,
@@ -848,7 +823,7 @@ export function Chat({
     else drafts.delete(thread.id)
   }, [drafts, thread.id, draft])
   const [direct, setDirect] = useState(() => preferences.getItem('studio:edits') !== 'review')
-  const reviewIndex = ai || signIn ? -1 : pendingCoachIndex(thread.messages, version)
+  const reviewIndex = ai ? -1 : pendingCoachIndex(thread.messages, version)
   const guidedReview = thread.messages[reviewIndex]
   const pendingIndex = thread.messages.findLastIndex((m) => m.change && !m.status && m.base === version)
   const reviewing = pendingIndex >= 0
@@ -863,7 +838,7 @@ export function Chat({
       ?.querySelector<HTMLButtonElement>('.suggest-head button')
       ?.focus({ preventScroll: true })
   }
-  const coach = ai || signIn ? undefined : activeCoaching(thread.messages, version)
+  const coach = ai ? undefined : activeCoaching(thread.messages, version)
   const inCoach = !selection && !!coach?.step
   const hasWork = !!(resume.projects.length || resume.experience.length)
   const instant = ai ? !reviewFirst : direct && !reviewing && !inCoach
@@ -1000,7 +975,6 @@ export function Chat({
       (text === draft && excess > 0)
     )
       return
-    if (signIn) return signIn()
     noteHistory('')
     const direction = !retry && !selection && text === draft && editCommand(text)
     if (direction) {
@@ -1111,7 +1085,7 @@ export function Chat({
         onScroll={updateScroll}
       >
         {originalLink && !pending && <button className="quiet original-link" disabled={busy} onClick={originalLink}>Open original résumé</button>}
-        {!thread.messages.length && !pending && !signIn && selection && (
+        {!thread.messages.length && !pending && selection && (
           <div className="empty chat-intro">
             <Mark size={38} />
             <h2>What would you like to change?</h2>
@@ -1122,7 +1096,7 @@ export function Chat({
             </p>
           </div>
         )}
-        {!thread.messages.length && !pending && !signIn && !selection && thread.jobDescription && (
+        {!thread.messages.length && !pending && !selection && thread.jobDescription && (
           <div className="empty chat-intro">
             <BriefcaseBusiness size={34} />
             <h2>How do you match this job?</h2>
@@ -1133,7 +1107,7 @@ export function Chat({
             </button>
           </div>
         )}
-        {!thread.messages.length && !pending && !signIn && !selection && !thread.jobDescription && (
+        {!thread.messages.length && !pending && !selection && !thread.jobDescription && (
           <div className="empty chat-intro">
             <Mark size={38} />
             <h2>{hasWork ? 'Where should we start?' : 'Let’s build your résumé'}</h2>
@@ -1295,16 +1269,7 @@ export function Chat({
             <ArrowDown />
           </button>
         )}
-        {signIn ? (
-          <div className="kimi-signin">
-            <p>
-              Sign in to chat with Kimi, your AI résumé coach. You can use Edit without signing in.
-            </p>
-            <button className="primary" onClick={signIn} disabled={busy}>
-              Sign in to chat
-            </button>
-          </div>
-        ) : atLimit && !pending ? (
+        {atLimit && !pending ? (
           <div className="kimi-signin">
             {reviewing ? (
               <>

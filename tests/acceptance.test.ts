@@ -7,6 +7,7 @@ import { blank, sectionOrder, sample } from '../shared/resume.ts'
 import { clarifyDestination, copyPlan, wantsPreview } from '../server/conversation.ts'
 import { requestsDesign } from '../server/design.ts'
 import { draftResume, suggest } from '../server/orchestrator.ts'
+import { compileDraft } from '../server/agent.ts'
 import { buildDocx } from '../client/docxExport.ts'
 import { mapText } from '../client/importText.ts'
 
@@ -18,6 +19,18 @@ test('one explicit decision maps to the current preview, questions and compound 
   assert.ok(requestsDesign('Make it look way better and cleaner'))
   assert.ok(requestsDesign('clean up the look'))
   assert.equal(requestsDesign('Make my summary sound cleaner and add Python'), false)
+})
+
+test('draft review preserves a volunteer role without adding one to ordinary work', () => {
+  const entry = { title: 'Library Assistant (Volunteer)', subtitle: 'Oak Library', dates: '2021', details: 'Helped visitors find books.' }
+  const draft = JSON.stringify({ text: 'Review your draft.', resume: { skills: 'English', experience: [entry] } })
+  const read = (verb: string, extra = '') => compileDraft(draft, {
+    mode: 'draft', resume: blank(),
+    text: 'I ' + verb + ' as a Library Assistant at Oak Library in 2021. Helped visitors find books. I speak English. ' + extra,
+  }, true).resume.experience
+  assert.deepEqual(read('volunteered'), [entry])
+  assert.deepEqual(read('worked'), [])
+  assert.deepEqual(read('volunteered', 'Leave volunteering out.'), [])
 })
 
 test('casual rough notes accept natural skill word forms and equivalent written counts in one call', async () => {

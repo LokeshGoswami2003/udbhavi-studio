@@ -1,3 +1,5 @@
+import { disposable } from './disposable.ts'
+import { openPostgres } from '../server/postgres.ts'
 import { test as base, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { buildApp, clientFiles } from '../server/app.ts'
@@ -5,13 +7,15 @@ import { once } from 'node:events'
 import { zipSync, strToU8 } from 'fflate'
 import type { AddressInfo } from 'node:net'
 
-// Each case gets the production limiters and its own guest allowance, even
-// when a fast runner finishes the entire suite within one rate-limit window.
+import {randomBytes} from 'node:crypto'
+const inbox = new Map<string,string>()
 const test = base.extend({
   baseURL: async ({}, use) => {
     process.env.ENABLE_BEDROCK = 'false'
     delete process.env.PUBLIC_ORIGIN
-    const { app, store } = buildApp(':memory:')
+    process.env.BETTER_AUTH_SECRET=randomBytes(32).toString('hex')
+    const db = await disposable(true)
+    const {app,store}=buildApp(openPostgres(db.url),false,undefined,async(email,code)=>{inbox.set(email,code)})
     app.use(clientFiles())
     const server = app.listen(0, '127.0.0.1')
     try {
@@ -19,10 +23,16 @@ const test = base.extend({
       await use('http://127.0.0.1:' + (server.address() as AddressInfo).port)
     } finally {
       await server[Symbol.asyncDispose]()
-      store.db.close()
+      await store.close()
+      await db?.drop()
     }
   },
   page: async ({ page }, use, info) => {
+    if (!info.title.startsWith('Sign-in gate')) {
+      const email='example@example.org'
+      expect((await page.request.post('/api/auth/code',{data:{email}})).ok()).toBeTruthy()
+      expect((await page.request.post('/api/auth/verify',{data:{email,otp:inbox.get(email)}})).ok()).toBeTruthy()
+    }
     const errors: string[] = []
     page.on('response', (response) => {
       if (response.status() < 400) return
@@ -211,17 +221,10 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New Name')
 })
 
-test('signup keeps the guest project and DOCX can be reviewed before saving', async ({ page }) => {
+test('a member can review the sample and DOCX can be reviewed before saving', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Explore sample' }).click()
   const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
-  await button('Account').click()
-  await button('Create account').click()
-  await page.getByLabel('Display name').fill('Example')
-  await page.getByLabel('Email').fill('new-user@example.com')
-  await page.getByLabel(/Password/).fill('fictional example password')
-  await page.getByLabel('Confirm password').fill('fictional example password')
-  await button('Create an account').click()
   await expect(page.getByText('Reviewing changes', { exact: true })).toBeVisible({ timeout: 20000 })
   await expect(button('Account')).toHaveText('E')
   await expect(button('Product Designer')).toBeVisible()
@@ -569,16 +572,11 @@ test('source validates before save and long résumés navigate within the viewer
   await expect(page.locator('.paper').first()).toContainText('Taylor Example')
 })
 
-test('the selected design and draft survive signup, provider retry, review and reload', async ({
+test('the selected design and draft survive provider retry, review and reload', async ({
   page,
 }, info) => {
   // Keep CI offline. The local server refuses provider calls in these tests.
-  await page.route('**/api/account/signup', async (route) => {
-    const response = await route.fetch()
-    const result = await response.json()
-    await route.fulfill({ response, json: { ...result, session: { ...result.session, bedrock: true } } })
-  })
-  await page.route('**/api/session', async (route) => {
+  await page.route('**/api/session*', async (route) => {
     const response = await route.fetch()
     const session = await response.json()
     await route.fulfill({ response, json: { ...session, bedrock: true } })
@@ -619,13 +617,6 @@ test('the selected design and draft survive signup, provider retry, review and r
   await button('Experienced').click()
   await button('Start from rough notes').click()
   await page.getByLabel('Background and goals').fill(text)
-  await button('Sign in to use Kimi').click()
-  await button('Create an account').click()
-  await page.getByLabel('Display name').fill('Taylor')
-  await page.getByLabel('Email').fill('onboarding@example.com')
-  await page.getByLabel(/Password/).fill('fictional example password')
-  await page.getByLabel('Confirm password').fill('fictional example password')
-  await button('Create an account').click()
   await expect(page.getByLabel('Background and goals')).toHaveValue(text, { timeout: 20000 })
   expect(calls).toBe(0)
   await button('Write my first draft').click()
@@ -960,49 +951,40 @@ test('editing and formatting use saved text, resync the advanced editor and prot
   await expect(source).toHaveValue('{')
   await expect(button('Save changes')).toBeDisabled()
 })
-test('sign out returns to welcome, signing in keeps guest work, deletion requires the password', async ({
-  page,
-}) => {
-  await page.goto('/')
-  const button = (name: string) => page.getByRole(name === 'Edit' || name === 'Chat' ? 'tab' : 'button', { name, exact: true })
-  const email = 'example-life@example.org',
-    password = 'fictional password 345'
+test('Sign-in gate protects the editor, opens a verified workspace and clears it on logout', async ({page})=>{
+  await page.goto('/#resume/invalid')
+  await expect(page.getByText('Welcome to Studio')).toBeVisible()
+  await expect(page.getByText('Explore sample')).toHaveCount(0)
+  const email='lifecycle@example.org'
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await page.getByLabel('Email address').fill(email)
+  await button('Continue with email').click()
+  await expect(page.getByLabel('Sign-in code')).toBeVisible()
+  await page.getByLabel('Sign-in code').fill(inbox.get(email)!)
+  await button('Verify and continue').click()
   await button('Explore sample').click()
   await button('Account').click()
-  await button('Create account').click()
-  await page.getByLabel('Display name').fill('Alex')
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel(/Password ·/).fill(password)
-  await page.getByLabel('Confirm password').fill(password)
-  await button('Create an account').click()
-  await expect(button('Account')).toHaveText('A')
-  await button('Account').click()
-  await button('Sign out').click()
-  await button('Explore sample').click()
-  await button('Edit').click()
-  await page.getByLabel('Name', { exact: true }).fill('Guest Example')
-  await button('Save changes').click()
-  await button('Account').click()
-  await button('Sign in').click()
-  await page.getByRole('checkbox').check()
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(password)
-  await button('Sign in').click()
-  await expect(button('Account')).toHaveText('A')
-  await button('Edit').click()
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Guest Example')
-  await button('Account').click()
-  const downloading = page.waitForEvent('download')
+  const downloading=page.waitForEvent('download')
   await button('Download account data').click()
-  const data = JSON.parse(await readFile(await (await downloading).path(), 'utf8'))
-  expect(data.projects.length).toBe(2)
+  const data=JSON.parse(await readFile(await (await downloading).path(),'utf8'))
+  expect(data.projects).toHaveLength(1)
+  const saved=await page.context().cookies()
+  await button('Sign out').click()
+  await expect(page.getByLabel('Email address')).toBeVisible()
+  await page.context().addCookies(saved)
+  await page.reload()
+  await expect(page.getByLabel('Email address')).toBeVisible()
+  await page.setViewportSize({width:375,height:680})
+  await page.getByLabel('Email address').fill('mobile@example.org')
+  await button('Continue with email').click()
+  await expect(page.getByLabel('Sign-in code')).toBeVisible()
+  await page.getByLabel('Sign-in code').fill(inbox.get('mobile@example.org')!)
+  await button('Verify and continue').click()
+  await button('Account').click()
   await button('Delete account').click()
-  await page.getByLabel('Current password').fill('incorrect password here')
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
   await button('Permanently delete account').click()
-  await expect(page.getByRole('alert')).toContainText('Incorrect')
-  await page.getByLabel('Current password').fill(password)
-  await button('Permanently delete account').click()
-  await expect(button('Explore sample')).toBeVisible()
+  await expect(page.getByLabel('Email address')).toBeVisible()
 })
 test('editing and saving still work when browser storage is unavailable', async ({ page }) => {
   await page.addInitScript(() => {
@@ -1037,7 +1019,7 @@ test('a stale save offers both a local copy and the latest saved version', async
   expect(
     (
       await page.request.post(path, {
-        data: { type: 'save', resume: { ...saved.resume, name: 'Other tab' }, version: saved.version },
+        data: { type: 'save', resume: { ...saved.resume, name: 'Other tab' }, version: saved.version, rowRevision: saved.rowRevision },
       })
     ).ok(),
   ).toBe(true)
@@ -1051,4 +1033,33 @@ test('a stale save offers both a local copy and the latest saved version', async
   await expect(page.getByRole('alert')).toHaveCount(0)
   await button('Edit').click()
   await expect(field).toHaveValue('Other tab')
+})
+
+test('Account connects a sign-in method and shows the server-confirmed result on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  const linked: string[] = []
+  await page.route('**/api/session', async route => {
+    const response = await route.fetch()
+    const session = await response.json()
+    await route.fulfill({ response, json: { ...session, providers: ['google', 'github', 'linkedin'], linked } })
+  })
+  await page.route('**/api/account/link', async route => {
+    expect(route.request().postDataJSON()).toEqual({ provider: 'github' })
+    linked.push('github')
+    await route.fulfill({ json: { url: '/?linked=github' } })
+  })
+  await page.goto('/')
+  await page.getByRole('button', {name:'Account', exact:true}).click()
+  const dialog = page.getByRole('dialog', { name: 'Account' })
+  await expect(dialog.getByText('Email code')).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'Connect Google'})).toBeVisible()
+  await expect(dialog.getByText('Connected',{exact:true})).toHaveCount(0)
+  await dialog.getByRole('button',{name:'Connect GitHub'}).click()
+  await expect(dialog.getByText('Connected',{exact:true})).toHaveCount(1)
+  await expect(dialog.getByRole('button',{name:'Connect LinkedIn'})).toBeVisible()
+  expect(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth)).toBeTruthy()
+  await page.goto('/?link=retry&error=email_does_not_match')
+  await expect(dialog.getByRole('alert')).toContainText('same verified email')
+  await expect(dialog.getByText('Connected',{exact:true})).toHaveCount(1)
+  expect(new URL(page.url()).search).toBe('')
 })

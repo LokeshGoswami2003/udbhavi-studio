@@ -1,5 +1,5 @@
 import type { ChatControls, ChatStage } from '../shared/chat.ts'
-import type { Generate, ModelInput } from './assistant.ts'
+import type { Generate, ModelInput, TokenUsage } from './assistant.ts'
 import { Problem } from './store.ts'
 import { timeModel } from './turnMetrics.ts'
 
@@ -7,8 +7,13 @@ import { timeModel } from './turnMetrics.ts'
 // status must stop before another request goes out.
 export class ProviderThrottle extends Problem {}
 
+export type Attempt = {
+  record?: (outcome: 'returned' | 'failed' | 'cancelled', usage?: TokenUsage) => Promise<void>
+}
+export type Reserve = (attempt: Attempt) => unknown
+
 export function modelTurn(
-  reserve: () => void,
+  reserve: Reserve,
   model: Generate,
   limit: 2 | 3,
   { signal, progress, onDelta, onResetStream, allowImages = true }: ChatControls = {},
@@ -23,15 +28,19 @@ export function modelTurn(
     signal?.throwIfAborted()
     if (attempts >= limit) throw new Problem(429, 'This request reached its AI limit.')
     let refund: unknown
+    const attempt: Attempt = {}
+    let usage: TokenUsage | undefined
+    let returned = false
     try {
-      refund = reserve()
+      refund = await reserve(attempt)
+      signal?.throwIfAborted()
     } catch (error) {
       interrupted = true
       throw error
     }
     attempts++
-    const images=allowImages ? input.images : undefined
-    const finish=timeModel(signal,images?.length??0)
+    const images = allowImages ? input.images : undefined
+    const finish = timeModel(signal, images?.length ?? 0)
     // Reset any streamed text from an earlier attempt before starting a new call.
     if (attempts > 1) onResetStream?.()
     try {
@@ -39,6 +48,11 @@ export function modelTurn(
         ...input,
         signal,
         images,
+        onUsage: attempt.record
+          ? (counts) => {
+              usage = counts
+            }
+          : undefined,
         onDelta: onDelta
           ? (delta: string) => {
               if (!signal?.aborted) onDelta(delta)
@@ -49,18 +63,25 @@ export function modelTurn(
       // A successful retry after throttling can still use the last attempt
       // to check the PDF. The failed call continues to count toward the cap.
       interrupted = false
+      returned = true
       return raw
     } catch (error) {
       signal?.throwIfAborted()
       interrupted = true
       if (error instanceof Problem && [429, 503].includes(error.status)) {
-        if (typeof refund === 'function') refund()
+        if (typeof refund === 'function') await refund()
         if (error.status === 429 && error.resetAt === undefined)
           throw new ProviderThrottle(429, error.message)
       }
       throw error
     } finally {
       finish?.()
+      // The full reservation already counts. A missing receipt must never retry a provider call.
+      if (attempt.record) {
+        await attempt
+          .record(returned ? 'returned' : signal?.aborted ? 'cancelled' : 'failed', usage)
+          .catch(() => console.error('AI usage receipt unavailable'))
+      }
     }
   }
   return {

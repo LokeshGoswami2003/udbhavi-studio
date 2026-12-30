@@ -25,13 +25,13 @@ Udbhavi Studio combines:
 
 | Area | What users get |
 | --- | --- |
-| **Onboarding** | Conversational welcome box that accepts goals, rough notes, pasted résumés, or job postings; guest mode with 7-day browser session; seamless upgrade to an account retaining drafts, chats, and history |
+| **Onboarding** | A verified account opens a conversational welcome screen for goals, rough notes, pasted résumés and job postings. |
 | **Import & OCR** | Local browser extraction for PDF, DOCX, TXT, and Studio JSON backups (up to 5 MB / 12 pages); on-device English Tesseract OCR for scanned PDFs; original-PDF side-by-side comparison; link ownership recovery |
 | **Live PDF workspace** | 12 curated templates across career stages, live Fit page / Fit width / zoom viewer, click-to-edit bullets, highlight-to-ask PDF selections, **Text view** (`ReadingView`) for comfortable phone reading |
 | **AI Coach (optional Bedrock Kimi K3.1)** | Streaming progress milestones with cancellation, natural-language multi-step edits, **Ask first** review mode vs. **Auto-save** with Undo, **My goal & tone** per-chat note, **Ready to send?** review, visual layout critique using masked page images |
 | **Job-specific tailoring** | **Make a copy for a job** with company-first naming (`Company · Role`), attached job context (up to 12,000 chars), **See how I match** with verified posting excerpts, **Put my best points first** bullet prioritization, **Try a new summary** preview |
 | **Export & safety checks** | PDF export matching the preview, Word (`.docx`) export with pagination rules, portable JSON backups, local **Check text & order** PDF.js readability & link check (no model call), Japanese fallback font + glyph coverage warnings |
-| **Version control** | Immutable SQLite version snapshots, word-level diff highlights, **Undo / Redo** via button or chat, **Past versions → Compare** with single-section restore, multi-tab stale-save conflict protection (`409`) |
+| **Version control** | Immutable PostgreSQL version snapshots, word-level diff highlights, **Undo / Redo** via button or chat, **Past versions → Compare** with single-section restore, multi-tab stale-save conflict protection (`409`) |
 | **Accessibility & mobile** | Responsive **Chat / Edit / Preview** phone tabs, sticky mobile approval bar above composer, collapsible layout filters & advanced measurements, modal opener focus restoration, simple **Spoken languages** editor |
 
 ---
@@ -43,7 +43,7 @@ flowchart LR
   Input[PDF / DOCX / TXT / JSON / Notes] --> Browser[Browser extraction & OCR]
   Browser --> UI[React + Vite workspace]
   UI -->|Same-origin API & cookie| API[Express 5 API]
-  API -->|Owner, version & revision checks| DB[(SQLite + immutable versions)]
+  API -->|Owner, version & revision checks| DB[(PostgreSQL + immutable versions)]
   API --> Queue[Render worker queue]
   Queue --> PDF[PDFKit + embedded fonts]
   PDF --> Bytes[PDF bytes & layout metrics]
@@ -62,7 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | **UI (`client/`)** | [main.tsx](../client/main.tsx), [Home.tsx](../client/Home.tsx), [Start.tsx](../client/Start.tsx), [components.tsx](../client/components.tsx), [ChatExtras.tsx](../client/ChatExtras.tsx), [Coach.tsx](../client/Coach.tsx), [Workbench.tsx](../client/Workbench.tsx), [Preview.tsx](../client/Preview.tsx), [DocumentProof.tsx](../client/DocumentProof.tsx) | Welcome flow, dashboard, template gallery, chat & approval controls, manual editor, formatting modal, live PDF & reading view |
 | **Import / export (`client/`)** | [importLines.ts](../client/importLines.ts), [importText.ts](../client/importText.ts), [pdfText.ts](../client/pdfText.ts), [scan.ts](../client/scan.ts), [ImportReview.tsx](../client/ImportReview.tsx), [OriginalPdf.tsx](../client/OriginalPdf.tsx), [LinkPlacement.tsx](../client/LinkPlacement.tsx), [PdfCheck.tsx](../client/PdfCheck.tsx), [docxExport.ts](../client/docxExport.ts), [recovery.ts](../client/recovery.ts) | Local parsing, Tesseract OCR, side-by-side import review, link assignment, local PDF text/link check, DOCX generation, per-tab failed-request recovery |
-| **Server API (`server/`)** | [index.ts](../server/index.ts), [app.ts](../server/app.ts), [store.ts](../server/store.ts), [backup.ts](../server/backup.ts), [turnMetrics.ts](../server/turnMetrics.ts) | HTTP routes, NDJSON chat streaming, sessions & accounts, SQLite persistence, atomic version snapshots, verified backups, daily/shared quotas, content-free timings |
+| **Server API (`server/`)** | [index.ts](../server/index.ts), [app.ts](../server/app.ts), [auth.ts](../server/auth.ts), [postgres.ts](../server/postgres.ts), [turnMetrics.ts](../server/turnMetrics.ts) | HTTP routes, NDJSON chat streaming, sessions & accounts, PostgreSQL persistence and atomic version snapshots, daily/shared quotas, content-free timings |
 | **AI & safety (`server/`)** | [orchestrator.ts](../server/orchestrator.ts), [assistant.ts](../server/assistant.ts), [agent.ts](../server/agent.ts), [conversation.ts](../server/conversation.ts), [modelTurn.ts](../server/modelTurn.ts), [jobReview.ts](../server/jobReview.ts), [visualReview.ts](../server/visualReview.ts), [design.ts](../server/design.ts), [quality.ts](../server/quality.ts), [coaching.ts](../server/coaching.ts), [passage.ts](../server/passage.ts) | Bedrock ToolLoopAgent adapter, prompts, copy/destination routing, evidence & exclusion validators, retry/throttle handling, job-fit & visual critique, offline coaching |
 | **PDF rendering (`server/`)** | [pdf.ts](../server/pdf.ts), [pagination.ts](../server/pagination.ts), [typography.ts](../server/typography.ts), [renderQueue.ts](../server/renderQueue.ts), [renderWorker.ts](../server/renderWorker.ts) | Worker-isolated PDFKit rendering, single-pass layout measurements, whole-entry page balancing, embedded font metrics & glyph checks |
 | **Shared contracts (`shared/`)** | [resume.ts](../shared/resume.ts), [chat.ts](../shared/chat.ts), [contact.ts](../shared/contact.ts), [job.ts](../shared/job.ts), [pdfCheck.ts](../shared/pdfCheck.ts), [pdfDesign.ts](../shared/pdfDesign.ts), [importReview.ts](../shared/importReview.ts), [templates.ts](../shared/templates.ts), [coaching.ts](../shared/coaching.ts), [coachChips.ts](../shared/coachChips.ts), [guide.ts](../shared/guide.ts) | Zod schemas, approval/refusal parsing, contact token splitting & URL normalization, job-posting detection & naming, template metadata, PDF design metadata |
@@ -170,7 +170,7 @@ Over multiple end-to-end UAT rounds (using fictional applicants across first-tim
 
 Use **fictional** applicant details for every live demo (never personal résumés):
 
-1. **First impression (30 s):** Open the app in a fresh guest session. Show the simple ChatGPT-style Welcome prompt, paste a job posting by itself to show zero-waste posting detection (asks for one related task instead of making an empty résumé), then click **Explore sample**.
+1. **First impression (30 s):** Sign in with a new test account. Show the simple ChatGPT-style Welcome prompt, paste a job posting by itself to show zero-waste posting detection (asks for one related task instead of making an empty résumé), then click **Explore sample**.
 2. **Live PDF + plain-English editing (60 s):** Point out **Chat** and **Edit** beside the real PDF (no raw LaTeX or scores). Highlight a bullet in the PDF → **Ask about selection** or click a line → **Improve**. Compare **Original** vs. **Revised** highlights and hit **Apply change**, then **Undo**.
 3. **Rough-notes drafting & trust guardrails (60 s):** Open **Start from rough notes** and paste a casual paragraph containing one real role, spoken languages, one denied tool (*"never used Excel"*), and a private note (*"leave family stuff off"*). Show that the draft keeps only proven work, omits the denied tool and private detail, and surfaces one simple follow-up question.
 4. **Job-specific tailoring without touching the master (60 s):** Open **Chat tools → Add job description**, choose **Make a copy for this job**, and show the company-first title (`Company · Role`). Run **See how I match** → expand **How your experience matches** to show grounded quotes. Run **Try a new summary** and confirm the original résumé stayed at version 1.
@@ -185,7 +185,7 @@ Use **fictional** applicant details for every live demo (never personal résumé
 
 - **Type & release hygiene:** `npm run check` (`tsc --noEmit`) and `npm run check:release` (paths, credential patterns, allowed `.env` keys, archive contents).
 - **Tracked unit tests (`npm test`):** **41** tests across 4 files — [acceptance.test.ts](../tests/acceptance.test.ts) (14), [app.test.ts](../tests/app.test.ts) (16), [guidance.test.ts](../tests/guidance.test.ts) (6), [import-links.test.ts](../tests/import-links.test.ts) (5).
-- **Tracked browser tests (`npm run test:e2e`):** **21** Playwright scenarios in [workspace.spec.ts](../tests/workspace.spec.ts) running against the production `dist/` bundle and an in-memory SQLite database.
+- **Tracked browser tests (`npm run test:e2e`):** **21** Playwright scenarios in [workspace.spec.ts](../tests/workspace.spec.ts) running against the production `dist/` bundle and a disposable PostgreSQL database.
 - **Opt-in live Bedrock check:** `node --env-file-if-exists=.env scripts/smoke-resume.mjs --live` (hard-capped at 8 calls; verifies rough-notes drafting, skills preview rewrite, and job-specific partial introduction against live Kimi K3.1).
 - **Earlier checkpoint verification (commit `2c1479d`):**
   - TypeScript, release scan, and production Vite build passed (non-blocking `~538 kB` chunk warning).
@@ -194,7 +194,7 @@ Use **fictional** applicant details for every live demo (never personal résumé
 
 ### Open items before a public hosted launch
 
-- **Identity and recovery.** Complete the [PostgreSQL migration](POSTGRES.md), then add [verified sign-in, recovery and guest transfer](AUTHENTICATION.md).
+- **Identity and recovery.** Validate [provider sign-in and recovery](AUTHENTICATION.md) in staging.
 - **Operations and backups.** Rehearse [Lambda deployment](AWS-ROLLOUT.md) in temporary staging. Verify independent Neon backups, restore, rollback, quota alerts and content-free latency monitoring. The SQLite backup command applies only to local data.
 - **Licensing:** Choose and add a repository-wide open-source license if distributing broadly (bundled font licenses live under `public/` and `server/fonts/`).
 - **CI test expansion:** Promote any additional desired regression scenarios into the tracked `tests/` suite so clean clones run them automatically in GitHub Actions.

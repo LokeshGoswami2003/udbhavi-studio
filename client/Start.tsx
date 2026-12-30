@@ -191,7 +191,6 @@ export function Gallery({ source, busy, start, showDraft, apply, reviewing }: Ga
 export function StartForm({
   initial,
   notes,
-  signedIn,
   busy,
   create,
   browse,
@@ -200,7 +199,6 @@ export function StartForm({
   initial?: Template
   upload: (template?: Template) => void
   notes?: (seed: Resume, locked: boolean) => void
-  signedIn: boolean
   busy: boolean
   create: (title: string, r: Resume, chat?: boolean) => void
   browse: (template: Template) => void
@@ -289,7 +287,7 @@ export function StartForm({
       </div>
       <small>
         {notes
-          ? 'Kimi asks one question at a time.' + (signedIn ? '' : ' Sign in to chat.') + ' The form works without AI.'
+          ? 'Kimi asks one question at a time. The form works without AI.'
           : 'Chat walks you through one question at a time. You can also fill in your details yourself.'}
       </small>
       <div className="other-starts">

@@ -36,6 +36,8 @@ export async function snapshot(source: string, destination: string) {
 }
 
 if (import.meta.main) {
+  if (process.env.DATABASE_URL !== undefined)
+    throw new Error('Use a direct PostgreSQL backup for this database.')
   const target = process.argv[2]
   if (!target) throw new Error('Provide a new backup directory on private encrypted storage.')
   await snapshot(resolve(process.env.DATA_DIR || '.data'), resolve(target))

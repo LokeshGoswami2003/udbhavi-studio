@@ -30,3 +30,6 @@ playwright-report/
 /blob-report/
 *.webm
 *.trace.zip
+
+.neon
+*.dump

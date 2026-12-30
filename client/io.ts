@@ -57,6 +57,7 @@ export async function renderPreview(resume: Resume, signal: AbortSignal) {
     signal,
     body: JSON.stringify(resume),
   })
+  if (response.status === 401) location.replace('/')
   if (response.status === 429) throw new Error('Preview is busy. Wait a minute and try again.')
   if (!response.ok)
     throw new Error(
@@ -75,6 +76,7 @@ async function request(path: string, body: unknown, method: string, chat?: ChatC
     body: JSON.stringify(body),
     signal,
   })
+  if (result.status === 401 && typeof window !== 'undefined') location.replace('/')
   if (!result.ok) {
     const detail = await result.json().catch(() => null)
     throw Object.assign(new Error(detail?.error ?? 'The server couldn’t complete that request.'), {

@@ -26,7 +26,7 @@ import {
   locatePassage,
   verifyPassage,
 } from './passage.ts'
-import { modelTurn, ProviderThrottle, type ModelTurn } from './modelTurn.ts'
+import { modelTurn, ProviderThrottle, type ModelTurn, type Reserve } from './modelTurn.ts'
 import {
   layoutRequest,
   measurePages,
@@ -553,7 +553,7 @@ function importFeedback(input: DraftInput, candidate: Resume) {
 
 export async function draftResume(
   input: DraftInput,
-  invoke: () => void,
+  invoke: Reserve,
   model: Generate = generate,
   controls: ChatControls = {},
 ) {
@@ -699,7 +699,7 @@ export async function suggest(
   r: Resume,
   request: string,
   history: Message[],
-  invoke?: () => void,
+  invoke?: Reserve,
   model: Generate = generate,
   chat: ChatControls & {
     version?: number

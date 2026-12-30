@@ -1,8 +1,10 @@
+import { openPostgres } from './postgres.ts'
 import { buildApp, clientFiles } from './app.ts'
 
 const dev = process.argv.includes('--dev')
 const port = Number(process.env.PORT || 3030)
-const { app, store } = buildApp(process.env.DATA_DIR || '.data', dev)
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.')
+const { app, store } = buildApp(openPostgres(process.env.DATABASE_URL), dev)
 if (dev) {
   const { createServer } = await import('vite')
   const vite = await createServer({
@@ -11,22 +13,13 @@ if (dev) {
   })
   app.use(vite.middlewares)
 } else app.use(clientFiles())
-const cleanup = setInterval(() => {
-  try {
-    store.clean()
-  } catch {
-    console.error('Guest cleanup failed')
-  }
-}, 60000)
-cleanup.unref()
 const server = app.listen(port, '127.0.0.1', () =>
   console.log('Udbhavi Studio running at http://127.0.0.1:' + port),
 )
 
 function shutdown() {
-  clearInterval(cleanup)
-  server.close(() => {
-    store.db.close()
+  server.close(async () => {
+    await store.close()
     process.exit(0)
   })
   setTimeout(() => process.exit(1), 30000).unref()
