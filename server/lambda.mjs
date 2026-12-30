@@ -19,13 +19,13 @@ async function start(target) {
     process.env.STUDIO_LOCAL_MAIL === 'true'
   )
     throw new Error('Invalid hosted origin, origin secret or mail configuration.')
-  if (
-    target === 'api' &&
-    process.env.ENABLE_BEDROCK === 'true' &&
-    (process.env.AWS_LAMBDA_FUNCTION_NAME !== 'udbhavi-staging-api' ||
-      Object.entries(stagingBedrock).some(([key, value]) => process.env[key] !== value))
-  )
-    throw new Error('Bedrock requires the reviewed private staging model and spend settings.')
+  if (target === 'api' && process.env.ENABLE_BEDROCK === 'true') {
+    if (process.env.AWS_LAMBDA_FUNCTION_NAME !== 'udbhavi-staging-api')
+      throw new Error('Bedrock is restricted to the private staging API.')
+    for (const [key, value] of Object.entries(stagingBedrock)) {
+      if (process.env[key] !== value) throw new Error('Invalid staging Bedrock setting: ' + key)
+    }
+  }
   const url = runtimeDatabase()
   const [{ buildApp }, { gateway }, { openPostgres }] = await Promise.all([
     import('./app.ts'),
