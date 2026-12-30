@@ -17,8 +17,10 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected &&
       (inputs.destination == 'staging' || inputs.destination == 'production') &&
-      ((github.event_name == 'push' && !inputs.identity_only) ||
-       (github.event_name == 'workflow_dispatch' && inputs.identity_only))
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.identity_only ||
+       (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+        inputs.manifest != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ inputs.destination }}
@@ -43,6 +45,9 @@ jobs:
           set -euo pipefail
           [[ "$ACCOUNT" =~ ^[0-9]{12}$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if [[ -n "$MANIFEST" ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .path)" = .github/workflows/release.yml
+          fi
           if [[ "$TARGET" == production ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
               jq -e --arg owner "$GITHUB_REPOSITORY_OWNER" '

@@ -28,7 +28,7 @@ At `441819d`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-
 | Identity | Better Auth replaces the password bridge. | Test real provider callbacks, email delivery, recovery and security controls in staging. |
 | Persistence | PostgreSQL holds member data, usage, history and shared limits. | Rehearse backup, restore and scheduled cleanup. |
 | AI | [Server adapter](../server/assistant.ts) supports streaming and non-streaming. Default daily limits are 10 personal turns and 50 shared attempts. PostgreSQL records provider-reported token counts and reserves a fixed amount per attempt. | [Sample IAM policy](../infra/bedrock-runtime-policy.example.json) only grants non-streaming invocation. Verify usage against provider billing and review retention before launch. Visual review requires opt-in on PostgreSQL. |
-| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs and main. AWS trust and both main-only GitHub environments are configured. Production requires owner approval. Both release switches are off. | Run [both identity checks](DELIVERY.md#next-checks-after-merge) after merge, rehearse rollback on an approved private target and keep public traffic disabled until launch review. |
+| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs and main. Both environment identity checks passed. [Release Studio](DELIVERY.md#release-from-github) starts manually. | Verify the private release, rehearse rollback and keep the access gates in place until launch review. |
 
 ## Implementation order
 

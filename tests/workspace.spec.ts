@@ -215,6 +215,8 @@ test('phone preview, template switch, manual save and reload', async ({ page }, 
   await button('Edit').click()
   await page.getByLabel('Name', { exact: true }).fill('New Name')
   await button('Save changes').click()
+  // Save is disabled during the request too. Discard becomes Cancel after the server confirms.
+  await expect(button('Cancel')).toBeEnabled()
   await expect(button('Save changes')).toBeDisabled()
   await page.reload()
   await button('Edit').click()

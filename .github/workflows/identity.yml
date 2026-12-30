@@ -1,0 +1,21 @@
+name: Check AWS identity
+on:
+  workflow_dispatch:
+    inputs:
+      check_identity:
+        description: Test OIDC only (no release)
+        type: choice
+        required: true
+        options: [staging, production]
+permissions: {}
+jobs:
+  identity:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      destination: ${{ inputs.check_identity }}
+      identity_only: true

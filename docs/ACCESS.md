@@ -4,7 +4,7 @@ For hosted Studio, follow the [Lambda credential boundaries](AWS-ROLLOUT.md#cred
 
 ## GitHub deployment access
 
-The [delivery runbook](DELIVERY.md#setup-status-on-30-december-2026) records the verified AWS trust configuration and pending sign-in tests. The build job has read-only repository access. Only the delivery job requests a GitHub OIDC token for the selected environment. It uses the environment's `AWS_ACCOUNT_ID` to request a 30-minute AWS session. No long-lived AWS keys are needed in GitHub.
+The [delivery runbook](DELIVERY.md#setup-status-on-30-december-2026) records the verified AWS trust configuration and successful identity checks. The build job has read-only repository access. Only the delivery job requests a GitHub OIDC token for the selected environment. It uses the environment's `AWS_ACCOUNT_ID` to request a 30-minute AWS session. No long-lived AWS keys are needed in GitHub.
 
 ## Application access before launch
 
