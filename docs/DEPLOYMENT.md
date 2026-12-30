@@ -2,7 +2,7 @@
 
 > **Archived deployment path.** The manual EC2 workflow and the commands below describe a SQLite pilot. Do not use them to deploy the public beta. The existing local backup instructions still apply to local SQLite files.
 
-For the hosted release, follow the [launch order](ROLLOUT.md), [Lambda delivery and rollback plan](AWS-ROLLOUT.md#deployment-and-rollback), [Neon recovery procedure](POSTGRES.md#backup-and-recovery-drill) and [release checklist](RELEASE-CHECKLIST.md). The [Lambda delivery runbook](DELIVERY.md) covers the current workflow.
+Start with the [current operations handbook](OPERATIONS.md). For the hosted release, follow the [launch order](ROLLOUT.md), [Lambda delivery and rollback plan](AWS-ROLLOUT.md#deployment-and-rollback), [Neon recovery procedure](POSTGRES.md#backup-and-recovery-drill) and [release checklist](RELEASE-CHECKLIST.md). The [Lambda delivery runbook](DELIVERY.md) covers the current workflow.
 
 See [credential boundaries](ACCESS.md) for the runtime role example, the separation between deployment and model access, and local setup.
 

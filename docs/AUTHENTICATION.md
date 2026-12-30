@@ -2,7 +2,7 @@
 
 [Launch plan](ROLLOUT.md) · Members only · Better Auth on Express and PostgreSQL
 
-**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in. The [private staging rehearsal](#private-staging-rehearsal) can enable selected social providers for an operator. Live staging callbacks still need verification.
+**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in. Private staging offers Google, GitHub and LinkedIn to the operator. Production has no social providers. Email codes are off in both. See [staging results](#staging-results) and [browser access](#renew-private-browser-access).
 
 ## Sign-in experience
 
@@ -14,7 +14,7 @@ The first verified sign-in creates a Studio owner and a sample in one transactio
 
 1. Follow [PostgreSQL setup](POSTGRES.md#run-locally), including the grants after migration. Set a stable random `BETTER_AUTH_SECRET` shared by all workers. Generate it with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Store the value privately.
 2. For loopback tests use an isolated development database, `STUDIO_LOCAL_MAIL=true` and fictional addresses ending in `@example.org`. Find the latest code in `~/.udbhavi-dev/latest-email.txt` on the server. It expires in five minutes. Never expose the development process through a tunnel. Hosted mode rejects the local sender.
-3. For staging and production, disable local mail, set a canonical HTTPS `PUBLIC_ORIGIN`, and configure `SES_FROM`, `SES_REGION` and a role permitted to send from that identity. Set `AUTH_DAILY_EMAILS` for the shared UTC budget. It defaults to 100 attempts. Configure each social method with matching `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or the corresponding `GITHUB_` and `LINKEDIN_` pairs. Missing methods stay hidden. The API requires at least one method.
+3. For staging and production, disable local mail and set a canonical HTTPS `PUBLIC_ORIGIN`. To enable real email in a future release, configure `SES_FROM`, `SES_REGION` and a role permitted to send from that identity. Set `AUTH_DAILY_EMAILS` for the shared UTC budget. It defaults to 100 attempts. Configure each social method with matching `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or the corresponding `GITHUB_` and `LINKEDIN_` pairs. Missing methods stay hidden. The API requires at least one method.
 4. Use the registered callbacks below. Desktop and mobile use full-page provider redirects. The local callback origin is `http://127.0.0.1` with the configured port. The server fixes the return destination. It never accepts a redirect target from the UI.
 
 ## Provider decision
@@ -45,7 +45,30 @@ Keep fixed callback hostnames and reserve separate production credentials. Use t
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) | Request **Sign In with LinkedIn using OpenID Connect** in Products. Use `/api/auth/callback/linkedin` and `openid profile email`. | Complete app and organization checks where required. Confirm the [adapter](https://better-auth.com/docs/authentication/linkedin) receives a stable subject. Email and its verification claim can be absent. No profile import or posting. |
 | [Email OTP](https://better-auth.com/docs/plugins/email-otp) | SES transactional subdomain in the chosen region. Verify sender, DKIM, aligned SPF or DKIM and [DMARC](https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-dmarc.html). Use IAM to send through SES. | Request [production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) in that region. Test delivery, bounces, complaints, suppression and delayed codes. Configure a monitored reply/support inbox. |
 
+## Staging results
+
+On 30 December 2026 the operator reported that Google, GitHub and LinkedIn sign-in worked on [private staging](OPERATIONS.md#where-the-project-stands). Google uses a separate staging project. GitHub and LinkedIn reuse their local nonproduction registrations with additional staging callbacks. Coordinate rotation of those shared credentials. Keep production registrations separate.
+
+| Check | Result |
+| --- | --- |
+| Live API and edge | All three methods appeared. Each authorization URL had the expected provider host, client ID, exact callback and state. Simulated cancellation returned to Studio without issuing a session. |
+| Private access | An ordinary request, a probe on sign-in, mixed probe and browser credentials, and an email-code request were rejected. The authorized browser reached the site. |
+| Account linking | A read-only count found Google and GitHub linked to one member and one workspace. No saved LinkedIn link appeared in that snapshot. Verify LinkedIn separately by signing out and returning to the same workspace. |
+| Token retention | The observed social account rows contained no provider access, refresh or ID tokens. This check covers the observed rows only. |
+
+The operator's confirmation covers the browser test. Automated redirect checks stop before provider consent. Repeat sign-in, revocation and recovery for each provider before public release. Keep identity details and callback parameters out of documentation.
+
+## Renew private browser access
+
+1. Check the [staging stack deadlines](OPERATIONS.md#read-only-deployment-checks). If a valid credential already exists on this machine, skip to step 3. A Studio login and a private access cookie have different lifetimes.
+2. For a new window, run `node infra/delivery/staging-browser.mjs prepare` from the repository. This replaces the local token. Apply the new `BrowserDigest` and `BrowserExpires` to **udbhavi-staging** through a reviewed CloudFormation update. Keep the existing template, social version, remaining parameters and live aliases. Verify the only effective change is gate code. Preparing a local token alone does not grant access.
+3. With AWS read access and Chrome installed, run `node infra/delivery/staging-browser.mjs open`. The launcher checks the token against the deployed digest and opens an isolated window. The host-only, Secure, HttpOnly, SameSite=Lax cookie expires after at most one hour and cannot exceed either gate deadline. The operator window lasts two hours from preparation. Reopen within that period if needed.
+4. Sign in directly with a provider. Use **Account → Sign-in methods** within five minutes to connect another verified identity. Sign out and back in with each method. Confirm the same fictional project is visible. Sign out everywhere and check an existing session from another browser.
+5. Close the window after testing, remove any manually installed staging cookie and clear any copied token. Remove the local credential when done. To invalidate all copies early, rotate the gate digest or disable browser access. Deleting a local file cannot revoke an issued cookie.
+
 ## Private staging rehearsal
+
+Use this procedure for initial setup or a provider change. For another test window with the same providers, use [browser renewal](#renew-private-browser-access).
 
 The [optional staging template](../infra/delivery/social.mjs) changes only the staging API settings and private gate. The standard template keeps sign-in blocked. No SQL change is required. The probe header continues to deny sign-in. The operator gets a separate expiring browser cookie, which CloudFront removes before forwarding. Email and Bedrock remain off.
 
@@ -69,10 +92,10 @@ Local verification completed on 30 December 2026. Google, GitHub and LinkedIn ea
 
 Record progress separately for staging and production. The entries below refer to hosted registrations. The December Mumbai SES sandbox check does not establish readiness in another region. Verify the chosen sending region separately. Store the actual registration IDs and evidence in the private release record.
 
-| Dependency | Owner | Status at planning | Required evidence |
+| Dependency | Owner | Staging status | Required evidence |
 | --- | --- | --- | --- |
 | Domain, DNS and support inbox | Operator | Unverified | HTTPS origin, domain control, monitored mailbox and policy URLs |
-| Google OAuth | Identity owner | Unverified | External audience, required publishing checks, approved redirect and successful return |
-| GitHub OAuth | Identity owner | Unverified | Dedicated OAuth app, exact callback and private-email test |
-| LinkedIn OIDC | Identity owner | Unverified | Approved product, scopes, cancellation and missing-email tests |
+| Google OAuth | Identity owner | Separate project, stored link verified | Public audience, production callback and publishing checks |
+| GitHub OAuth | Identity owner | Shared nonproduction app, stored link verified | Dedicated production app, exact callback and private-email test |
+| LinkedIn OIDC | Identity owner | Redirect and cancellation passed, stored link unconfirmed | Verify return to the same workspace, missing email and production scopes |
 | SES | Operator | Pending regional verification | Domain authentication, regional production access, delivery and bounce handling |

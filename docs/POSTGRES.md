@@ -45,7 +45,7 @@ Set `TEST_DATABASE_URL` in the test process environment to a **disposable loopba
 
 ## Target configuration
 
-- Both projects share the [region](https://neon.com/docs/introduction/regions) of their Lambda functions. Review data processing terms before accepting real data. Keep staging data synthetic. Pin the same supported PostgreSQL major across local tests, CI and both hosted environments.
+- Both projects share the [region](https://neon.com/docs/introduction/regions) of their Lambda functions. Review data processing terms before accepting real data. Keep résumé fixtures synthetic and limit real sign-in data to consenting test identities. Pin the same supported PostgreSQL major across local tests, CI and both hosted environments.
 - Use standard SQL and `pg`. Use the [pooled connection](https://neon.com/docs/connect/connection-pooling) for short application transactions and the direct endpoint for migrations and logical backups. Avoid session-level state on a transaction pool. Keep each transaction on one checked-out client.
 - Follow [Neon’s Lambda guide](https://neon.com/docs/guides/aws-lambda) for server certificate and hostname verification. Validate the final driver settings with a wrong CA and hostname test. Keep credentials in separate managed secrets. Never expose a database URL to the client, PR jobs, logs or build artifacts.
 - Limit pools per warm execution environment. Budget for concurrent API, auth, rendering, cleanup and rollout versions plus admin headroom. Test connection reuse after idle suspension and credential rotation. Bound connection, lock, statement and idle transaction times.
@@ -69,7 +69,7 @@ Compute or transfer exhaustion can suspend access until renewal or upgrade. Aler
 1. The member flow checks verified ownership, revocation, stale saves and snapshots.
 2. The PostgreSQL suite checks clean installation, upgrades, migration checksums, competing writers, duplicate turns, snapshot rollback, quota contention, concurrent first sign-ins, cleanup, export isolation and reconnects.
 3. The workspace browser suite covers editing, reload, Undo and PDF export without AWS access. Confirm the same checks on GitHub Actions before promotion.
-4. Validate [live authentication providers](AUTHENTICATION.md) in staging. Check Neon pooling and wake-up behavior in approved staging.
+4. Complete the remaining [account linking and recovery checks](AUTHENTICATION.md#staging-results) in staging. Check Neon pooling and wake-up behavior in approved staging.
 
 ## Code and schema work
 

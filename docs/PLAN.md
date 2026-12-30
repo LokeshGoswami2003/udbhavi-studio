@@ -1,6 +1,6 @@
 # Udbhavi Studio · Product and engineering plan
 
-For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Development uses [PostgreSQL](POSTGRES.md) and [member sign-in](AUTHENTICATION.md). Three live social providers have returned successfully on loopback. The [first private release](DELIVERY.md#first-production-promotion) passed on staging and production. Hosted sign-in and live AI verification remain open. The product milestones below describe the existing app and its evaluation goals.
+For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Development uses [PostgreSQL](POSTGRES.md) and [member sign-in](AUTHENTICATION.md). Three live social providers have returned successfully on loopback. The [first private release](DELIVERY.md#first-production-promotion) passed on staging and production. The operator confirmed [private staging sign-in](AUTHENTICATION.md#staging-results). Recovery and hosted AI verification remain open. The product milestones below describe the existing app and its evaluation goals.
 
 **First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original. For a summary of features, challenges solved, timeline and a demo script, see the [showcase & engineering story](SHOWCASE.md).
 
@@ -28,7 +28,7 @@ The [first plan](https://github.com/LokeshGoswami2003/udbhavi/blob/main/docs/PLA
 | --- | --- |
 | One TypeScript application, separate client, server and shared modules | One Windows install and a common schema. Node serves the built site and API under the same origin. Extract services only when measured workload warrants it. |
 | Keep the real PDF central | PDFKit draws structured data directly with embedded fonts. PDF.js displays those bytes. This removes a local TeX installation and a server compiler. Existing .tex projects and exact LaTeX typography require a later adapter. |
-| Member workspaces | A verified identity opens a PostgreSQL workspace with one sample. Validate email delivery and real provider returns in staging. |
+| Member workspaces | A verified identity opens a PostgreSQL workspace with one sample. Complete the remaining provider linking and email recovery checks in staging. |
 | Review edits before changing a document | A model response has no ability to write arbitrary paths, execute code or choose a user. A changed document invalidates pending suggestions. Restore creates a fresh revision. |
 | Browser extraction | Raw PDF and DOCX files stay on the device. The optional AI step sends extracted text and detected addresses to Bedrock through the app server. Creating a project stores the reviewed fields. Text, edits and chat are still personal data on the app server. |
 
@@ -105,7 +105,7 @@ flowchart LR
 | 3 · Role tailoring | Duplicate the baseline, match job requirements to evidence and explain which facts support each proposed change | Test 30 representative requests including prompt injection, absent skills and invented metrics. Unsupported claims must be flagged or turned into questions. |
 | 4 · Layout assistant | Automatic fitting, selectable text and approximate change highlights are in place. Verify reading order, font coverage and highlight accuracy on complex documents. | No text clipping in the fixture set. Preserve dates, links and experience under every template. Report any two-page result honestly. |
 | 5 · Private delivery | Two persistent Lambda and Neon environments. A passing build on main deploys to staging, then the owner approves production. | [First promotion verified](DELIVERY.md#first-production-promotion) with matching packages and synthetic checks in both environments. Staging rollback and recovery passed. |
-| 6 · Hosted readiness | Verify hosted sign-in, account recovery and deletion, streaming, privacy controls, spend limits, monitoring and backups. | Rehearse isolated restore, concurrent functions, database wake-up, interrupted writes and quota exhaustion. Verify all core paths with Bedrock disabled. |
+| 6 · Hosted readiness | Complete provider linking, account recovery and deletion checks. Verify streaming, privacy controls, spend limits, monitoring and backups. | Rehearse isolated restore, concurrent functions, database wake-up, interrupted writes and quota exhaustion. Verify all core paths with Bedrock disabled. |
 | 7 · Public beta | Allow self-service access after the release checks. Observe five consenting users and review costs, usability and uptime | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
 
 ### Questions for the first five sessions

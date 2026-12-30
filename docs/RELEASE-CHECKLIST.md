@@ -1,16 +1,19 @@
 # Release decision record
 
-[Launch plan](ROLLOUT.md) · Copy this template into restricted release records for each candidate. Keep this repository copy blank.
+[Launch plan](ROLLOUT.md) · Use the [operations handbook](OPERATIONS.md) to check the environment. Copy this template into restricted records for each candidate, infrastructure change, migration, incident or rollback. Keep this repository copy blank.
 
 **Target — public beta on Lambda and Neon with persistent staging.** The [first private promotion](DELIVERY.md#first-production-promotion) is a baseline. Repeat applicable checks for the candidate under review. Keep public traffic closed until the applicable checks pass. Unchecked items are pending. Record each result with owner, timestamp and sanitized evidence. Any exception needs a named decision maker, expiry and mitigation. Never paste credentials, real résumés, raw logs, callback URLs with codes or database dumps here.
 
 | Release field | Value to record privately |
 | --- | --- |
 | Candidate | Commit, Actions run, release digest, object version, expected schema and previous compatible release |
-| Scope | Environment, origin, approved territories and ages, signup and abuse controls, enabled providers and model flags |
+| Scope | UTC window, objective, environment, region, origin, gate deadlines, approved territories and ages, signup and abuse controls, enabled providers and model flags |
+| Infrastructure | Reviewed change set, template hashes, safe parameter references, secret version references, role checks and before/after inventory |
+| Delivery | Workflow attempt, approval record, Lambda and site checksums, manifest location, live aliases before and after, served HTML and synthetic results |
+| Data | Database engine, migration checksums, grants, recovery point, deletion reconciliation and session revocation |
 | Responsibility | Release owner, optional reviewer, privacy contact, incident primary and backup |
 | Spend and recovery | Forecast service cost, spend alerts and AI allowance, restore point, tested recovery time and acceptable data loss |
-| Decision | Go, hold or roll back, timestamp, evidence location and next review |
+| Decision | Go, hold or roll back, timestamp, outcome, remaining resources and charges, evidence location, follow-up owner and review date |
 
 ## 1. Before deploying the candidate
 

@@ -56,7 +56,7 @@ flowchart LR
   Guard --> API
 ```
 
-For the hosted architecture, see the [API, preview and cleanup functions](AWS-ROLLOUT.md#hosted-architecture). Both private environments use synthetic sessions and keep Bedrock disabled.
+For the hosted architecture, see the [API, preview and cleanup functions](AWS-ROLLOUT.md#hosted-architecture). Both private environments passed synthetic session checks and keep Bedrock disabled. Staging also accepts social sign-in during an authorized browser session.
 
 ### Module map
 
@@ -174,7 +174,7 @@ Over multiple end-to-end UAT rounds (using fictional applicants across first-tim
 
 ## 5-minute showcase / demo script
 
-Run the demo locally with fictional details and configured sign-in. The AI steps require an enabled provider. Hosted sign-in remains closed.
+Run the demo locally with fictional details and configured sign-in. The AI steps require an enabled provider. Public sign-in remains closed. See [private staging access](AUTHENTICATION.md#renew-private-browser-access).
 
 1. **First impression (30 s):** Sign in with a new test account. Show the simple ChatGPT-style Welcome prompt, paste a job posting by itself to show zero-waste posting detection (asks for one related task instead of making an empty résumé), then click **Explore sample**.
 2. **Live PDF + plain-English editing (60 s):** Point out **Chat** and **Edit** beside the real PDF (no raw LaTeX or scores). Highlight a bullet in the PDF → **Ask about selection** or click a line → **Improve**. Compare **Original** vs. **Revised** highlights and hit **Apply change**, then **Undo**.
@@ -199,7 +199,7 @@ Run the demo locally with fictional details and configured sign-in. The AI steps
 
 ### Open items before a public hosted launch
 
-- **Identity and recovery.** Validate [provider sign-in and recovery](AUTHENTICATION.md) in staging.
+- **Identity and recovery.** Complete [provider linking and recovery](AUTHENTICATION.md#staging-results) in staging.
 - **Operations and backups.** Verify independent Neon backups, database restore, quota alerts and content-free latency monitoring. Repeat the staging rollback drill with active sessions. The SQLite backup command applies only to local data.
 - **Licensing:** Choose and add a repository-wide open-source license if distributing broadly (bundled font licenses live under `public/` and `server/fonts/`).
 - **CI test expansion:** Promote any additional desired regression scenarios into the tracked `tests/` suite so clean clones run them automatically in GitHub Actions.

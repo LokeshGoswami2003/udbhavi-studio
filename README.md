@@ -4,7 +4,7 @@ Describe your work to Kimi, watch your résumé update and export the PDF you se
 
 [Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Serverless architecture](docs/AWS-ROLLOUT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
-**Private release · 30 December 2026.** Staging and production run on AWS Lambda with separate Neon PostgreSQL databases. Both require a private access header. A normal browser receives HTTP 403. Hosted sign-in, email and Kimi are disabled while we test with fictional accounts.
+**[Project status and operations](docs/OPERATIONS.md) · 30 December 2026.** Private staging now offers Google, GitHub and LinkedIn sign-in during an authorized browser session. Production remains private with sign-in blocked. Both use AWS Lambda and separate Neon PostgreSQL databases. Hosted email and Kimi remain off.
 
 Every push to `main` runs checks and deploys a passing build to staging. The owner can promote the same build in [Release Studio](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/workflows/release.yml) after reviewing staging. See the [first production release](docs/DELIVERY.md#setup-status-on-30-december-2026), [launch plan](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
 
@@ -107,7 +107,7 @@ The profile guide asks for missing details relevant to the draft. Each Save & co
 - PDF, DOCX and TXT import starts locally with text positions, paragraph structure, link targets and section heuristics. Review the fields, especially dates, bullets and links. Inputs are limited to 5 MB and PDFs to 12 pages. English image-only PDF pages use on-device text recognition. Complex columns, low-quality scans, arbitrary LaTeX and some writing systems can still require corrections. Studio embeds Japanese fallback fonts and flags characters outside its font coverage before export. JSON imports expect this app’s résumé schema.
 - When you reopen a new Studio PDF, Studio recognizes renamed sections and restores the design. A template you explicitly select takes priority. The StudioDesign property contains only fixed formatting choices, section identifiers and heading positions. Studio ignores missing or invalid design data. Text recovery from a PDF can still be imperfect. Use **Download a backup** for an exact editable copy.
 - The original file stays on the device. Local import starts with extracted text or file details. **PDF preview** sends the fields to the rendering server. It does not call Kimi. Choosing **Organize with Kimi** sends the extracted text, detected links and initial fields to the app server. Bedrock receives the text and links. Selecting **Save résumé** sends reviewed fields to the server. Render requests include the visible draft, including unsaved manual changes. Projects, versions, chats and account data are stored by the server. Keep local data and real résumés out of Git.
-- Before public beta, verify hosted sign-in and recovery, privacy and retention controls, cost monitoring and the remaining release checks. No repository-wide open-source license has been selected. Bundled fonts have their own notices in public/.
+- Before public beta, complete provider linking and recovery checks, privacy and retention controls, cost monitoring and the remaining release checks. No repository-wide open-source license has been selected. Bundled fonts have their own notices in public/.
 
 ## Sections and layout
 

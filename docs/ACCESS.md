@@ -1,6 +1,6 @@
 # Access and credential boundaries
 
-For hosted Studio, follow the [Lambda credential boundaries](AWS-ROLLOUT.md#credential-boundaries) and [in-app authentication plan](AUTHENTICATION.md). Staging and production use separate Lambda execution roles. The owner’s GitHub approval promotes a build to private production. Both sites still require an environment-specific access header. Keep real IDs, secret values, access evidence and account inventories outside Git. ChatGPT access is outside launch scope.
+For hosted Studio, follow the [Lambda credential boundaries](AWS-ROLLOUT.md#credential-boundaries) and [in-app authentication plan](AUTHENTICATION.md). Staging and production use separate Lambda execution roles. The owner’s GitHub approval promotes a build to private production. Each site has a separate probe header. Staging also accepts a [temporary browser credential](AUTHENTICATION.md#renew-private-browser-access) for social sign-in. Keep real IDs, secret values, access evidence and account inventories outside Git. ChatGPT access is outside launch scope.
 
 ## GitHub deployment access
 

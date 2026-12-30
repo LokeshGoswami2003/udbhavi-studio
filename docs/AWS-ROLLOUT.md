@@ -6,7 +6,7 @@ AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The [deliv
 
 ## Hosted architecture
 
-Both private environments use the architecture below. The identity providers, SES and Bedrock connections shown for the public beta remain disabled.
+Both private environments use the architecture below. Staging offers [social sign-in](AUTHENTICATION.md#staging-results) behind a temporary browser gate. Production blocks sign-in. SES and Bedrock remain off in both environments.
 
 ~~~text
 Browser → HTTPS → CloudFront (one Studio origin)
@@ -61,7 +61,7 @@ Publish the entire website build including `reader/`. Serve the OCR worker with 
 
 ### Private staging
 
-Use the persistent [staging environment](DELIVERY.md#release-from-github) for release candidates. Staging and production each have their own database, roles, secrets and private access gate. Review expiry and ongoing storage costs before each rollout. Use separate provider clients and stable callback origins for hosted sign-in testing. Never copy production data into staging.
+Use the persistent [staging environment](DELIVERY.md#release-from-github) for release candidates. Staging and production each have their own database, roles, secrets and private access gate. Review expiry and ongoing storage costs before each rollout. Keep staging callbacks stable. Google has a separate staging project. GitHub and LinkedIn share nonproduction registrations with local development. Reserve independent production credentials. Never copy production data into staging.
 
 Run cold and warm requests, sign-in on one instance and continuation on another, concurrent PDF and chat traffic, database wake-up, interruption and recovery. Record median and p95 first useful chat output, save time, preview latency, errors, memory, connections and cost per completed flow. Test local and shared networks. No production latency or scale guarantee follows from a local run.
 
