@@ -4,16 +4,16 @@
 
 ## Where the project stands
 
-30 December 2026 · Two persistent, private environments. The [editor](../README.md#building-with-the-coach) supports import, manual editing, version recovery, PDF preview and export without a model call. Private staging supports [one-inbox email codes](AUTHENTICATION.md#private-staging-email-codes) and a separate [Bedrock activation procedure](DELIVERY.md#private-staging-bedrock). Real applicant uploads and public registration remain outside this test.
+30 December 2026 · Two persistent, private environments. The [editor](../README.md#building-with-the-coach) supports import, manual editing, version recovery, PDF preview and export without a model call. Private staging supports [one-inbox email codes](AUTHENTICATION.md#private-staging-email-codes) and [Kimi through Bedrock](DELIVERY.md#private-staging-bedrock). Use fictional résumé text only. Image review, real applicant uploads and public registration remain outside this test.
 
 | Environment | Last verified release | Access and evidence |
 | --- | --- | --- |
-| Staging | [Stage only · 52793569533](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52793569533) at `f8e16cc`, all three live aliases on version 7 | Temporary browser access for social sign-in. [Provider results](AUTHENTICATION.md#staging-results) distinguish manual confirmation from stored links. |
+| Staging | [Stage only · 52800813945](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52800813945) at `53ff7d9`, all three live aliases on version 9 | [Sign-in results](AUTHENTICATION.md#staging-results) and [live AI checks](RELEASE-NOTES.md#private-staging-bedrock). The staging API alone has the Kimi grant. |
 | Production | [First promotion · 52756126219](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219) at `96591df`, all three live aliases on version 2 | Private probes only. No social providers. |
 
-Each release above passed 22 synthetic HTTP checks plus a cleanup invocation. These were operator checks after delivery. The [automatic run for PR #9](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52792287880) reached staging version 6 before email was enabled. The staging-only run published version 7 and skipped production. Two runs at one commit can have different artifacts and settings. Compare the run and manifest before promoting.
+Each release above passed 22 synthetic HTTP checks plus a cleanup invocation. These were operator checks after delivery. The [merge run for PR #10](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52799179995) reached staging version 8 with AI off. The staging-only run published version 9 after the AWS update and skipped production. Two runs at one commit can have different artifacts and settings. Compare the run and manifest before promoting.
 
-**Access deadlines.** The staging browser window for this test ends at 17:27 UTC on 30 December 2026 (22:57 IST). It can be [renewed independently](AUTHENTICATION.md#renew-private-browser-access). Both environments deny all access through the gate from 12:32:31 UTC on 29 January 2027 unless extended. Decide whether to renew or retire the environments before then. Expiry leaves resources and charges in place.
+**Access deadlines.** The staging browser window expired at 17:27 UTC on 30 December 2026 (22:57 IST). It can be [renewed independently](AUTHENTICATION.md#renew-private-browser-access). Both environments deny all access through the gate from 12:32:31 UTC on 29 January 2027 unless extended. Decide whether to renew or retire the environments before then. Expiry leaves resources and charges in place.
 
 ## How requests reach the app
 
