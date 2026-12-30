@@ -1,6 +1,6 @@
 # Temporary synthetic staging
 
-This runbook covers one operator-supervised check of a verified Linux candidate. It never promotes an application to production. Use the [hosted rollout plan](AWS-ROLLOUT.md) for the remaining delivery work.
+This runbook covers one operator-supervised check of a verified Linux candidate. It never promotes an application to production. Use [Release Studio](DELIVERY.md#release-from-github) for routine releases. The persistent staging and production targets have their own access deadlines and are outside this teardown procedure.
 
 ## What gets created
 

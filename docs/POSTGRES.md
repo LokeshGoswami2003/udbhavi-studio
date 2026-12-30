@@ -1,8 +1,12 @@
 # Neon PostgreSQL and data migration
 
-[Launch plan](ROLLOUT.md) · Phase 1 · Neon development verification
+[Launch plan](ROLLOUT.md) · PostgreSQL 17 · Private staging and production
 
 Studio requires PostgreSQL 17 for development and hosted environments. Starting on PostgreSQL creates no copy of an existing local workspace.
+
+### Hosted verification, 30 December 2026
+
+Staging and production each use a separate Neon Free project with distinct API, preview and cleanup logins. Both passed verification of all four migration checksums. The [first private production release](DELIVERY.md#first-production-promotion) verified synthetic saves, reloads, stale writes, owner isolation and cleanup in both environments. The delivery workflow checks a schema digest recorded by the operator. It cannot run migrations. The [backup and recovery drill](#backup-and-recovery-drill) remains open.
 
 ### Development verification, 30 December 2026
 
@@ -41,7 +45,7 @@ Set `TEST_DATABASE_URL` in the test process environment to a **disposable loopba
 
 ## Target configuration
 
-- Confirm the [region](https://neon.com/docs/introduction/regions) and data processing terms before provisioning. Singapore is proposed. Use separate staging and production projects with distinct credentials and synthetic staging data. Pin the same supported PostgreSQL major across local tests, CI and both hosted environments.
+- Both projects share the [region](https://neon.com/docs/introduction/regions) of their Lambda functions. Review data processing terms before accepting real data. Keep staging data synthetic. Pin the same supported PostgreSQL major across local tests, CI and both hosted environments.
 - Use standard SQL and `pg`. Use the [pooled connection](https://neon.com/docs/connect/connection-pooling) for short application transactions and the direct endpoint for migrations and logical backups. Avoid session-level state on a transaction pool. Keep each transaction on one checked-out client.
 - Follow [Neon’s Lambda guide](https://neon.com/docs/guides/aws-lambda) for server certificate and hostname verification. Validate the final driver settings with a wrong CA and hostname test. Keep credentials in separate managed secrets. Never expose a database URL to the client, PR jobs, logs or build artifacts.
 - Limit pools per warm execution environment. Budget for concurrent API, auth, rendering, cleanup and rollout versions plus admin headroom. Test connection reuse after idle suspension and credential rotation. Bound connection, lock, statement and idle transaction times.

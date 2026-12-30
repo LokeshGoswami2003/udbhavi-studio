@@ -1,10 +1,12 @@
 # Serverless architecture and delivery
 
-[Launch plan](ROLLOUT.md) · 30 December 2026 · [Synthetic staging passed](TEMPORARY-STAGING.md#singapore-smoke-test) · Production validation pending
+[Launch plan](ROLLOUT.md) · 30 December 2026 · [Private staging and production verified](DELIVERY.md#first-production-promotion)
 
 AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The [delivery workflow](DELIVERY.md) promotes verified packages to preconfigured private targets. Database migration, infrastructure changes and public launch remain separate operator decisions. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
-## Target architecture
+## Hosted architecture
+
+Both private environments use the architecture below. The identity providers, SES and Bedrock connections shown for the public beta remain disabled.
 
 ~~~text
 Browser → HTTPS → CloudFront (one Studio origin)
@@ -18,17 +20,17 @@ GitHub Actions → OIDC → versioned packages, website assets and Lambda aliase
 MFA-backed operator → CloudFormation → trust and application infrastructure
 ~~~
 
-Keep one codebase and share validation, authorization, rendering and storage logic. The proposed functions are deployment boundaries. Test these memory settings before choosing production values.
+Keep one codebase and share validation, authorization, rendering and storage logic. The [target template](../infra/delivery/target.mjs) routes traffic to the `live` alias of each function. Load-test the current settings before opening access.
 
-| Function | Starting memory | Responsibilities |
+| Function suffix | Memory | Responsibilities |
 | --- | ---: | --- |
-| `udbhavi-api` | 1,024 MB | Adapt Express, preserve session cookies, handle account and project routes, stream chat and export. Keep model-side layout checks working even when preview has a separate handler. |
-| `udbhavi-render` | 2,048 MB | Route `POST /api/preview` here before the general API route. Authenticate, enforce limits, render in memory and return PDF bytes with the existing layout header. Test binary handling, fonts and large headers. |
-| `udbhavi-cleanup` | 256 MB | Run bounded, idempotent expiry batches with a shared lock and retry alarm. Invoke the [one-shot PostgreSQL worker](../server/cleanup.ts). Select a schedule compatible with retention and database sleep. |
+| `-api` | 1,024 MB | Adapt Express, preserve session cookies, handle account and project routes, stream chat and export. Keep model-side layout checks working even when preview has a separate handler. |
+| `-preview` | 2,048 MB | Route `POST /api/preview` here before the general API route. Authenticate, enforce limits, render in memory and return PDF bytes with the existing layout header. Test binary handling, fonts and large headers. |
+| `-cleanup` | 256 MB | Run bounded, idempotent expiry batches with a shared lock and retry alarm. Invoke the [one-shot PostgreSQL worker](../server/cleanup.ts). The scheduler invokes cleanup every six hours in each private environment. |
 
 ### Region and connectivity
 
-Singapore is proposed for the API, Lambda and Neon to reduce latency on each database round trip. [Neon lists Singapore](https://neon.com/docs/introduction/regions) and currently omits Mumbai. Confirm the region before creating the project. Review [cross-border data processing](PRIVACY.md#hosted-data-locations) and test from India. Use the pooled Neon endpoint with verified TLS from Lambda outside a customer VPC. This uses a publicly reachable endpoint. Private connectivity would require a different design and cost review.
+The API, Lambda functions and separate Neon projects run in `ap-southeast-1`. Review [cross-border data processing](PRIVACY.md#hosted-data-locations) and test from India. Use the pooled Neon endpoint with verified TLS from Lambda outside a customer VPC. This uses a publicly reachable endpoint. Private connectivity would require a different design and cost review.
 
 Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) uses `BEDROCK_REGION` independently of the Lambda runtime region. The API requires the explicit value `ap-south-1` and configured spend limits when Bedrock is enabled. Verify the SES sender and production access in its chosen region separately.
 
@@ -57,19 +59,17 @@ Publish the entire website build including `reader/`. Serve the OCR worker with 
 5. **Interrupted edits.** A disconnect can leave a function running. Stop sends a separate request keyed by project, chat and turn. PostgreSQL serializes it with claim and commit. The running worker checks the lease every two seconds during AI work. Verify cancellation before claim, during inference and after a successful save. Reconcile uncertain saves by turn ID. Preserve drafts and avoid automatic provider retries. Opening attribution, authenticated request limits and route quotas use shared data. The anonymous guard and layout cache are local optimizations.
 6. **Capacity.** Set per-function concurrency limits against measured Neon connection, CPU and memory headroom. Throttle expensive routes and signup independently. A preview surge must leave room for sign-in and saving. Show a retry time during overload. Test a stalled database and multiple users sharing one IP.
 
-### Temporary staging
+### Private staging
 
-The [synthetic staging runbook](TEMPORARY-STAGING.md) covers the native CloudFormation template, private artifacts, MFA preflight, short-lived access gate and teardown. This is a restricted operator-run check. Production deployment automation and real provider validation remain separate.
-
-Keep separate provider clients, callback origins, roles, secrets, alert routes and an isolated Neon project with fictional fixtures. Never branch from real production data for tests. Protect staging access, serialize by callback origin and tag each temporary resource with its owner, run and expiry. Reuse stable callback infrastructure only if approved.
+Use the persistent [staging environment](DELIVERY.md#release-from-github) for release candidates. Staging and production each have their own database, roles, secrets and private access gate. Review expiry and ongoing storage costs before each rollout. Use separate provider clients and stable callback origins for hosted sign-in testing. Never copy production data into staging.
 
 Run cold and warm requests, sign-in on one instance and continuation on another, concurrent PDF and chat traffic, database wake-up, interruption and recovery. Record median and p95 first useful chat output, save time, preview latency, errors, memory, connections and cost per completed flow. Test local and shared networks. No production latency or scale guarantee follows from a local run.
 
-Clean up on success, failure and cancellation. Use an independent expiry check restricted to the staging namespace. Verify temporary functions, schedules, aliases, DNS, objects, Neon resources and credentials are gone. Preserve protected release evidence and approved shared infrastructure. Never let cleanup target production.
+The [disposable staging runbook](TEMPORARY-STAGING.md) applies only to a separately provisioned, short-lived rehearsal. For those resources, clean up on success, failure and cancellation. Use an independent expiry check restricted to the disposable stack. Verify temporary functions, schedules, aliases, DNS, objects, Neon resources and credentials are gone. Preserve protected release evidence and approved shared infrastructure. Never let cleanup target production.
 
 ## Credential boundaries
 
-Before bootstrap, verify root and operator MFA, a tested recovery path and temporary access. Keep infrastructure changes in reviewed infrastructure changes separate from routine releases. Use a dedicated stack role with restricted pass-role permissions. Review replacements and protect production data resources against accidental deletion. Keep durable audit trails and alarms outside temporary stack lifecycles. Configure per-environment Bedrock and image flags off until verified, with no exempt production users.
+Before bootstrap, verify root and operator MFA, a tested recovery path and temporary access. Keep reviewed infrastructure changes separate from routine releases. Use a dedicated stack role with restricted pass-role permissions. Review replacements and protect production data resources against accidental deletion. Keep durable audit trails and alarms outside temporary stack lifecycles. Configure per-environment Bedrock and image flags off until verified, with no exempt production users.
 
 | Principal | Minimum practical access | Explicit exclusion |
 | --- | --- | --- |
@@ -89,21 +89,21 @@ Before bootstrap, verify root and operator MFA, a tested recovery path and tempo
 
 - Maintain a private register of owner, scope, last change, expiry, rotation and revocation procedure. Exercise [rotation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html) in staging. Reconnect pools with the new DB credential, verify both new and draining requests, then retire the old credential. Follow the provider's supported secret overlap or a maintenance window. For auth keys follow the [library's rotation strategy](https://better-auth.com/docs/reference/security) and test stored encrypted values and active sessions. In a leak, revoke or isolate first, rotate, invalidate affected sessions, investigate access and artifacts, and assess reporting obligations. Record the exercise without secret values.
 
-## CI and delivery changes
+## CI and delivery
 
-The [delivery templates](../infra/delivery/target.mjs) use native CloudFormation. Review the exact change set and costs before creating resources. Separate provisioning from ordinary application releases.
+The [delivery runbook](DELIVERY.md#what-ships) describes the promotion checks and recovery procedure. Review changes to the [CloudFormation templates](../infra/delivery/target.mjs) and their costs separately from application releases.
 
-1. **Pull requests.** The enabled main rule requires `verify` on an up-to-date PR with zero mandatory reviewers. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Keep disposable PostgreSQL, fresh and upgrade migrations, provider mocks and package tests. Add infrastructure validation before deployment.
-2. **Main.** Build once for the chosen Lambda Linux architecture and Node runtime. Include native dependencies, fonts, web assets, migration checksums and the infrastructure revision. Exercise the packaged handlers without network installs. Extend [release scanning](../scripts/check-release.mjs) and verify bundle size, PDF output and streaming. Exclude local data, test dumps and secrets.
-3. **Publish.** Store encrypted, versioned artifacts under immutable keys. Attest the manifest with commit, run, object versions, SHA-256 digests, schema compatibility and dependency inventory. Verify provenance before promotion. Keep the release bucket separate from website assets.
-4. **Promote.** Test the candidate on temporary staging and retain sanitized evidence bound to its manifest. Require an explicit production decision. Promote those exact bytes without rebuilding. Reject stale refs or unverified inputs and serialize releases per environment.
+1. **Pull requests.** Protected main requires an up-to-date `verify` result. [CI](../.github/workflows/ci.yml) uses disposable PostgreSQL, provider mocks and offline infrastructure checks without cloud credentials.
+2. **Main.** Each push runs CI once and produces the Linux Lambda ZIP and site archive. A manifest binds both package digests and the migration digest to the commit and workflow run.
+3. **Staging.** [Release Studio](../.github/workflows/release.yml) deploys the verified packages automatically, checks the serving version and requests production review on success.
+4. **Production.** After owner approval, the workflow promotes the same packages. Each environment serializes releases and checks that the commit still heads main. The private access gates remain in effect.
 
 **OIDC trust.** Follow [GitHub's current AWS instructions](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws). Require `aud = sts.amazonaws.com` and the exact subject for this repository and specific environment. Verify the actual immutable owner/repository ID format before writing the policy. Do not assume a name-only subject. Use `id-token: write` only on the authorized job. For an environment subject, enforce `main` through [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) as well. Test that a fork, a branch and a staging session cannot deploy production. Use an explicit manual production decision with an evidence checklist for the solo operator.
 
 ### Deployment and rollback
 
 1. Verify the previous working versions, schema range, alarms and recovery point. Run additive migrations once under lock with the separate migrator. Abort on failure. Defer destructive changes until rollback compatibility expires.
-2. Publish versioned functions and stage immutable frontend assets. Test candidate versions with synthetic traffic before switching aliases and the website entry point. Keep the previous assets available to open tabs. Keep first-launch access restricted until checks pass.
+2. Publish versioned functions and stage immutable frontend assets. Verify the API after switching aliases and publish the website entry point last. Keep the previous assets available to open tabs. Keep first-launch access restricted until checks pass.
 3. Check HTTPS, cookies, handoff, ownership, preview, Undo, streaming, retries and cleanup. On regression restore compatible function aliases, schedule target, API configuration and previous website entry point. Verify cache refresh and active sessions.
 4. Never undo acknowledged writes automatically. If no compatible build works, pause writes, preserve drafts and follow the [recovery drill](POSTGRES.md#backup-and-recovery-drill).
 

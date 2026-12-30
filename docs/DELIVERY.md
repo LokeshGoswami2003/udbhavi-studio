@@ -3,7 +3,7 @@
 ## Release from GitHub
 
 1. Merge a verified PR into protected `main`. Each push starts [Release Studio](../.github/workflows/release.yml), runs [CI](../.github/workflows/ci.yml) once and automatically deploys the successful build to private staging. Pull requests run CI alone.
-2. Open **Actions → Release Studio** and select the run for the latest commit. Check the build, staging results and package hashes. A failed build or staging job blocks production.
+2. Open **Actions → [Release Studio](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/workflows/release.yml)** and select the run for the latest commit. Check the build, staging results and package hashes. A failed build or staging job blocks production.
 3. To promote that build, the owner selects **Review deployments → production → Approve and deploy** in the same run. Reject the request to leave production unchanged. If main advances, use the newer run. If the artifacts expire, create a fresh run.
 4. For a retry without another merge, the owner can choose **Run workflow** on `main`. This defaults to staging only. Select **Offer production approval after staging succeeds** to include the production review. Review the [release checklist](RELEASE-CHECKLIST.md) before opening public access.
 
@@ -11,9 +11,25 @@
 
 ## Setup status on 30 December 2026
 
-Both GitHub environments accept only protected main. Production requires the owner's approval. The temporary AWS roles passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
+Both GitHub environments accept only protected main. Production requires the owner's approval. Temporary AWS sessions passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
 
-Both private targets passed the access checks. The first staging attempt stopped at `GetAlias` before traffic switched. After correcting the roles, [the retry](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52753120691/attempts/2) deployed `b2f3d5b`. An operator restored all three original Lambda aliases and the maintenance page, verified them, then restored the candidate. All 22 synthetic HTTP checks and the cleanup invocation passed. The outstanding production review was canceled to make way for continuous delivery. This run did not test production promotion.
+### First production promotion
+
+[Release Studio run 52756126219](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219) built `96591df` on a push to `main`. Staging deployed automatically. After the owner approved production in GitHub, the same build reached private production. All three jobs succeeded.
+
+| Verification | Result |
+| --- | --- |
+| Linux CI | 58 Node tests and 22 Playwright scenarios passed. The production dependency audit reported zero known vulnerabilities. |
+| Live packages | Both environments matched the verified Lambda package, site and schema checksums. The served HTML and four linked JavaScript and CSS assets matched across environments. |
+| Operator checks after deployment | Each environment passed 22 synthetic HTTP checks and a separate cleanup invocation. Checks covered private access, direct gateway denial, PDF rendering, save and reload, stale writes (409), cross-account access (404) and logout. |
+
+The full synthetic suite ran separately from the workflow’s built-in promotion checks. Only staging underwent a live rollback drill.
+
+**Access deadline.** Both private gates were configured to expire on **29 January 2027 at 12:32:31 UTC**. Before then, review whether to extend access or retire the targets. Expiry blocks even authorized probes. It leaves resources, scheduled cleanup and potential charges in place. Check the deployed expiry before each release.
+
+### Earlier staging rehearsal
+
+Both private targets passed the access checks. The first staging attempt stopped at `GetAlias` before traffic switched. After correcting the roles, [the retry](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52753120691/attempts/2) deployed `b2f3d5b`. An operator restored all three original Lambda aliases and the maintenance page, verified them, then restored the candidate. All 22 synthetic HTTP checks and the cleanup invocation passed. The operator canceled that run’s production review before the first continuous delivery run.
 
 ## What ships
 

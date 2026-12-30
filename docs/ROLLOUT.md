@@ -1,10 +1,10 @@
 # Udbhavi Studio launch plan
 
-30 December 2026 · Public beta without invitations · Neon development database verified
+30 December 2026 · Staging and production verified privately · Public beta pending
 
-**Decision.** Use AWS Lambda for application compute and Neon Free PostgreSQL for hosted data. This replaces the EC2 and private Multi-AZ RDS proposal. Keep temporary staging and GitHub Actions. The goal is low idle cost. Neon Free has hard limits and no contracted uptime guarantee. A single-digit monthly infrastructure bill is a target for a lightly used beta, excluding AI and other [variable costs](AWS-ROLLOUT.md#public-beta-cost-estimate).
+**Current checkpoint.** [Release Studio](DELIVERY.md#first-production-promotion) deployed `96591df` automatically to staging and promoted the same build to production after owner approval. Both environments passed the synthetic HTTP and cleanup checks. Both require a private header and keep public sign-in, mail and Bedrock disabled.
 
-**Current checkpoint.** The [first restricted staging run](TEMPORARY-STAGING.md#singapore-smoke-test) passed with synthetic accounts on AWS and Neon. Real Google, GitHub and LinkedIn sign-ins reached one workspace locally through matching verified email addresses. Hosted callbacks, real email delivery, live AI streaming, recovery, privacy review and load testing remain open.
+**Operations.** Keep two persistent environments with separate Neon Free projects. Review the [private access deadline](DELIVERY.md#first-production-promotion) before 29 January 2027. The budget target for light private testing is under US$5 per month across both environments. Actual charges depend on usage and retained resources. There is no hard spending cap. See [public beta cost assumptions](AWS-ROLLOUT.md#public-beta-cost-estimate).
 
 ## What we should ship
 
@@ -20,33 +20,32 @@ Require sign-in before opening the editor, sample, import, templates or export. 
 
 ## What the scan established
 
-At `441819d`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52712430608) passed through archive verification and upload. The local PostgreSQL and authentication run passed 250 backend tests and 71 browser tests. See the [development database checks](POSTGRES.md) and [local provider checks](AUTHENTICATION.md). The [Lambda handlers and packaging checks](AWS-ROLLOUT.md#local-lambda-verification) are a separate change. Repeat the integration checks on the release candidate behind HTTPS.
+At `441819d`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52712430608) passed through archive verification and upload. The local PostgreSQL and authentication run passed 250 backend tests and 71 browser tests. See the [development database checks](POSTGRES.md) and [local provider checks](AUTHENTICATION.md). The [disposable staging run](TEMPORARY-STAGING.md#singapore-smoke-test) then verified the packaged Lambda handlers and teardown. The first continuous delivery run passed 58 Node tests and 22 browser scenarios in CI.
 
 | Area | Verified baseline | What could stop launch |
 | --- | --- | --- |
 | Editor | The React client gates all workspaces behind sign-in. | Verify session expiry and recovery during editing. |
-| Identity | Better Auth replaces the password bridge. | Test real provider callbacks, email delivery, recovery and security controls in staging. |
-| Persistence | PostgreSQL holds member data, usage, history and shared limits. | Rehearse backup, restore and scheduled cleanup. |
+| Identity | Google, GitHub and LinkedIn sign-ins reached one local workspace with matching verified email addresses. | Test real provider callbacks, email delivery, recovery and security controls in staging. |
+| Persistence | Both databases passed four migration checksum checks. Synthetic saves, conflict handling, isolation and explicit cleanup passed. | Rehearse independent backup and restore. Verify scheduled cleanup under load. |
 | AI | [Server adapter](../server/assistant.ts) supports streaming and non-streaming. Default daily limits are 10 personal turns and 50 shared attempts. PostgreSQL records provider-reported token counts and reserves a fixed amount per attempt. | [Sample IAM policy](../infra/bedrock-runtime-policy.example.json) only grants non-streaming invocation. Verify usage against provider billing and review retention before launch. Visual review requires opt-in on PostgreSQL. |
-| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs. [Release Studio](DELIVERY.md#release-from-github) runs CI on main, deploys to staging automatically and waits for owner approval for production. Staging rollback and recovery passed. | Verify promotion of the same build to private production. Keep the access gates in place until launch review. |
+| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs. [Release Studio](DELIVERY.md#release-from-github) runs CI on main, deploys to staging automatically and waits for owner approval for production. Staging rollback and recovery passed. The same candidate reached both targets in the first continuous delivery run. | Review gate expiry and keep access restricted until launch review. |
 
 ## Implementation order
 
-Each step should leave a working build. Provider registration planning, privacy review and a local Lambda packaging experiment can start alongside database work. Keep all fixtures synthetic.
+Keep fixtures synthetic until the [release checks](RELEASE-CHECKLIST.md) for real data pass. The next milestone is hosted sign-in on staging.
 
 | Order | Work | Evidence to proceed |
 | --- | --- | --- |
-| 1 · PostgreSQL | Apply all numbered migrations and grants. | Verify restricted roles, isolation and concurrency. |
-| 2 · Authentication | Verify member-only access. | Validate email, social return, expiry, revocation, deletion and denied access across workers. |
-| 3 · Lambda compatibility | Adapt the existing Node API, stream chat, isolate PDF rendering, schedule cleanup and remove reliance on process memory. | Packaged functions work across cold and warm starts. Check retries, cancellation and isolation with two concurrent workers. |
-| 4 · Delivery | Replace the host deployment path. Prepare reviewed infrastructure, scoped credentials, alerts, backups and temporary staging. | After approval, deploy one candidate, test real HTTPS callbacks and streaming, rehearse restore and rollback, then verify teardown. |
-| 5 · Public beta | Complete the [release checks](RELEASE-CHECKLIST.md), including privacy, accessibility, security, cost and recovery. Promote the same verified build after an explicit launch decision. | Check signed-out denial and all advertised providers. Observe five consenting sessions. Aim for four reviewed PDFs within ten minutes, zero lost work and zero unauthorized access. Track cost per completed PDF. |
+| 1 · Hosted identity | Configure a stable HTTPS callback origin, provider clients and verified email delivery in restricted staging. | Verify sign-in, linking, expiry, revocation, recovery and deletion across workers. |
+| 2 · Chat and load | Verify streaming through CloudFront and API Gateway with an approved AI budget. Exercise concurrent PDF requests, database wake-up and quota exhaustion. | Measure first response and save times. Confirm cancellation and retry preserve edits and usage. Keep manual editing and export available with AI off. |
+| 3 · Recovery and operations | Rehearse independent database restore, credential rotation and incident response. Check alarms, retention, privacy, security and accessibility. | Record recovery time and data loss. Verify erasure reconciliation and alert delivery. |
+| 4 · Public beta | Review release evidence and make a separate decision to open access. | Check signed-out denial and all advertised providers. Observe five consenting sessions. Aim for four reviewed PDFs within ten minutes, zero lost work and zero unauthorized access. Track cost per completed PDF. |
 
-## Decisions before provisioning or public access
+## Decisions before public access
 
 - **Local database.** Development and CI use PostgreSQL. Keep legacy SQLite data isolated.
-- **Location.** Proposed app and Neon region is Singapore with Bedrock called through Mumbai. Confirm locations, processor terms, transfers and measured latency before real data. Revisit the provider if India-only storage is required.
-- **Deployment.** Confirm AWS SAM or an alternative, domain, callback origins, SES region and support inbox. Approve the infrastructure change set and costs before provisioning.
+- **Location.** The Lambda functions and Neon projects use `ap-southeast-1`. The planned Bedrock profile uses Mumbai. Confirm locations, processor terms, transfers and measured latency before real data. Revisit the provider if India-only storage is required.
+- **Deployment.** CloudFormation manages the private targets. Confirm the public domain, callback origins, SES region and support inbox. Review infrastructure changes and costs separately from code promotion.
 - **Availability.** Agree on tolerable downtime and data loss, backup location, upgrade triggers and separate AI spend limits. If the free tier cannot meet them, revisit the plan before launch.
 - **Scope.** Confirm operator, incident contacts, eligibility, pricing and whether any legacy data is authorized for migration. Default to an empty hosted database. Keep payments, enterprise SSO, ChatGPT plan use, persistent original uploads and employer-side ranking outside the beta.
 

@@ -2,6 +2,8 @@
 
 [Launch plan](ROLLOUT.md) · Members only · Better Auth on Express and PostgreSQL
 
+**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in and use synthetic sessions for verification. The steps below describe local sign-in and the intended member experience once hosted providers are configured.
+
 ## Sign-in experience
 
 Opening Studio displays one screen for registration and returning users. A visitor can request a code or choose a configured social provider. Only after verification can a member open the sample, import a file, preview, edit, use AI or download work. The initial cookie-free session check returns available methods without creating any database rows. There is no guest workspace, password form or transfer step.
