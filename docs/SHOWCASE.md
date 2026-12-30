@@ -17,7 +17,7 @@ Udbhavi Studio combines:
 - **Plain-language coaching** — Start from rough notes, an existing PDF/Word/text file, a job description, or a blank slate. No technical jargon, no fake "ATS score", no intake-form interrogation.
 - **WYSIWYG PDF authority** — PDFKit renders the real downloadable PDF with embedded fonts, and PDF.js displays those exact bytes live in the browser.
 - **Truthful, reversible edits** — Server-side validation checks every proposed change against the applicant's own evidence, protects originals when making job-specific copies, records every save as a version, and keeps **Undo / Redo** and **Past versions** one tap away.
-- **Offline-first privacy & portability** — Guests can import, edit, preview, export PDF/Word/JSON backups, and run on-device OCR without creating an account or calling an AI model.
+- **Editing without AI** — Signed-in members can import, edit, preview, export PDF, Word and JSON files, and run on-device OCR with Bedrock disabled.
 
 ---
 
@@ -56,6 +56,8 @@ flowchart LR
   Guard --> API
 ```
 
+For the hosted architecture, see the [API, preview and cleanup functions](AWS-ROLLOUT.md#hosted-architecture). Both private environments use synthetic sessions and keep Bedrock disabled.
+
 ### Module map
 
 | Layer | Key files | Responsibility |
@@ -66,7 +68,7 @@ flowchart LR
 | **AI & safety (`server/`)** | [orchestrator.ts](../server/orchestrator.ts), [assistant.ts](../server/assistant.ts), [agent.ts](../server/agent.ts), [conversation.ts](../server/conversation.ts), [modelTurn.ts](../server/modelTurn.ts), [jobReview.ts](../server/jobReview.ts), [visualReview.ts](../server/visualReview.ts), [design.ts](../server/design.ts), [quality.ts](../server/quality.ts), [coaching.ts](../server/coaching.ts), [passage.ts](../server/passage.ts) | Bedrock ToolLoopAgent adapter, prompts, copy/destination routing, evidence & exclusion validators, retry/throttle handling, job-fit & visual critique, offline coaching |
 | **PDF rendering (`server/`)** | [pdf.ts](../server/pdf.ts), [pagination.ts](../server/pagination.ts), [typography.ts](../server/typography.ts), [renderQueue.ts](../server/renderQueue.ts), [renderWorker.ts](../server/renderWorker.ts) | Worker-isolated PDFKit rendering, single-pass layout measurements, whole-entry page balancing, embedded font metrics & glyph checks |
 | **Shared contracts (`shared/`)** | [resume.ts](../shared/resume.ts), [chat.ts](../shared/chat.ts), [contact.ts](../shared/contact.ts), [job.ts](../shared/job.ts), [pdfCheck.ts](../shared/pdfCheck.ts), [pdfDesign.ts](../shared/pdfDesign.ts), [importReview.ts](../shared/importReview.ts), [templates.ts](../shared/templates.ts), [coaching.ts](../shared/coaching.ts), [coachChips.ts](../shared/coachChips.ts), [guide.ts](../shared/guide.ts) | Zod schemas, approval/refusal parsing, contact token splitting & URL normalization, job-posting detection & naming, template metadata, PDF design metadata |
-| **Operations (`infra/`, `scripts/`)** | [ci.yml](../.github/workflows/ci.yml), [deploy.yml](../.github/workflows/deploy.yml), [activate.sh](../infra/activate.sh), [studio.service](../infra/studio.service), [Caddyfile.example](../infra/Caddyfile.example), [check-release.mjs](../scripts/check-release.mjs), [smoke-resume.mjs](../scripts/smoke-resume.mjs), [templates.mjs](../scripts/templates.mjs) | SHA-pinned CI/CD, OIDC Lambda delivery with health checks and rollback, archived EC2 scripts, release/secret scanner, thumbnail generator, opt-in paid Bedrock smoke check |
+| **Operations (`infra/`, `scripts/`)** | [ci.yml](../.github/workflows/ci.yml), [release.yml](../.github/workflows/release.yml), [deploy.yml](../.github/workflows/deploy.yml), [activate.sh](../infra/activate.sh), [studio.service](../infra/studio.service), [Caddyfile.example](../infra/Caddyfile.example), [check-release.mjs](../scripts/check-release.mjs), [smoke-resume.mjs](../scripts/smoke-resume.mjs), [templates.mjs](../scripts/templates.mjs) | SHA-pinned CI/CD, OIDC Lambda delivery with health checks and rollback, archived EC2 scripts, release/secret scanner, thumbnail generator, opt-in paid Bedrock smoke check |
 
 ---
 
@@ -163,19 +165,23 @@ Over multiple end-to-end UAT rounds (using fictional applicants across first-tim
 | `2c1479d` | 2026-12-29 | Resolved remaining UAT trust, destination, export, Word pagination, accessibility, shared-limit & skills-rewrite findings; added `smoke-resume.mjs` and `shared/job.ts` |
 | `9e94df4` | 2026-12-29 | Mobile toast placement above composer, Welcome checkbox spacing, short-screen Chat tools menu, word-boundary truncation with ellipsis on skipped quotes |
 | `02f35e7` | 2026-12-29 | [Pre-deployment cleanup](RELEASE-NOTES.md) covering import performance, browser caching, guest sessions, PDF worker recovery and archive verification |
+| `441819d` | 2026-12-30 | PostgreSQL 17 and verified member workspaces with Better Auth |
+| `37e3b0d` · `d5436f6` | 2026-12-30 | Three Lambda handlers and a [disposable staging rehearsal](TEMPORARY-STAGING.md#singapore-smoke-test) with verified teardown |
+| `4734abe` · `b2f3d5b` | 2026-12-30 | GitHub OIDC delivery, [staging rollback and recovery](DELIVERY.md#earlier-staging-rehearsal) |
+| `96591df` | 2026-12-30 | [First private production promotion](DELIVERY.md#first-production-promotion) after automatic staging and owner approval |
 
 ---
 
 ## 5-minute showcase / demo script
 
-Use **fictional** applicant details for every live demo (never personal résumés):
+Run the demo locally with fictional details and configured sign-in. The AI steps require an enabled provider. Hosted sign-in remains closed.
 
 1. **First impression (30 s):** Sign in with a new test account. Show the simple ChatGPT-style Welcome prompt, paste a job posting by itself to show zero-waste posting detection (asks for one related task instead of making an empty résumé), then click **Explore sample**.
 2. **Live PDF + plain-English editing (60 s):** Point out **Chat** and **Edit** beside the real PDF (no raw LaTeX or scores). Highlight a bullet in the PDF → **Ask about selection** or click a line → **Improve**. Compare **Original** vs. **Revised** highlights and hit **Apply change**, then **Undo**.
 3. **Rough-notes drafting & trust guardrails (60 s):** Open **Start from rough notes** and paste a casual paragraph containing one real role, spoken languages, one denied tool (*"never used Excel"*), and a private note (*"leave family stuff off"*). Show that the draft keeps only proven work, omits the denied tool and private detail, and surfaces one simple follow-up question.
 4. **Job-specific tailoring without touching the master (60 s):** Open **Chat tools → Add job description**, choose **Make a copy for this job**, and show the company-first title (`Company · Role`). Run **See how I match** → expand **How your experience matches** to show grounded quotes. Run **Try a new summary** and confirm the original résumé stayed at version 1.
 5. **Templates, mobile view & safe exports (60 s):** Open the 12-template gallery (notice **Filter layouts** keeps the screen clean), switch templates preserving every word, open **Past versions → Compare** to show single-section restore, then export PDF + Word and run **Check text & order** (pure browser PDF.js check, zero AI cost).
-6. **Offline resilience (30 s):** Mention (or toggle `ENABLE_BEDROCK=false`) that editing, importing, OCR, version recovery, PDF/Word export, and readability checks all keep working with zero cloud bill.
+6. **Offline resilience (30 s):** Mention (or toggle `ENABLE_BEDROCK=false`) that editing, importing, OCR, version recovery, PDF/Word export, and readability checks all keep working without model calls.
 
 ---
 
@@ -184,8 +190,7 @@ Use **fictional** applicant details for every live demo (never personal résumé
 ### Tracked automated checks in this repository
 
 - **Type & release hygiene:** `npm run check` (`tsc --noEmit`) and `npm run check:release` (paths, credential patterns, allowed `.env` keys, archive contents).
-- **Tracked unit tests (`npm test`):** **41** tests across 4 files — [acceptance.test.ts](../tests/acceptance.test.ts) (14), [app.test.ts](../tests/app.test.ts) (16), [guidance.test.ts](../tests/guidance.test.ts) (6), [import-links.test.ts](../tests/import-links.test.ts) (5).
-- **Tracked browser tests (`npm run test:e2e`):** **21** Playwright scenarios in [workspace.spec.ts](../tests/workspace.spec.ts) running against the production `dist/` bundle and a disposable PostgreSQL database.
+- At [`96591df`](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219), `npm test` passed 58 tests including [authentication](../tests/auth.test.ts), [PostgreSQL](../tests/postgres.test.ts) and [Lambda handlers](../tests/lambda.test.ts). Playwright passed 22 [browser scenarios](../tests/workspace.spec.ts) against the production build and disposable PostgreSQL.
 - **Opt-in live Bedrock check:** `node --env-file-if-exists=.env scripts/smoke-resume.mjs --live` (hard-capped at 8 calls; verifies rough-notes drafting, skills preview rewrite, and job-specific partial introduction against live Kimi K3.1).
 - **Earlier checkpoint verification (commit `2c1479d`):**
   - TypeScript, release scan, and production Vite build passed (non-blocking `~538 kB` chunk warning).
@@ -195,7 +200,7 @@ Use **fictional** applicant details for every live demo (never personal résumé
 ### Open items before a public hosted launch
 
 - **Identity and recovery.** Validate [provider sign-in and recovery](AUTHENTICATION.md) in staging.
-- **Operations and backups.** Rehearse [Lambda deployment](AWS-ROLLOUT.md) in temporary staging. Verify independent Neon backups, restore, rollback, quota alerts and content-free latency monitoring. The SQLite backup command applies only to local data.
+- **Operations and backups.** Verify independent Neon backups, database restore, quota alerts and content-free latency monitoring. Repeat the staging rollback drill with active sessions. The SQLite backup command applies only to local data.
 - **Licensing:** Choose and add a repository-wide open-source license if distributing broadly (bundled font licenses live under `public/` and `server/fonts/`).
 - **CI test expansion:** Promote any additional desired regression scenarios into the tracked `tests/` suite so clean clones run them automatically in GitHub Actions.
 - **Real-device checks:** Validate keyboard, screen-reader (NVDA/VoiceOver), and mobile touch-keyboard behavior on physical devices beyond browser emulation.

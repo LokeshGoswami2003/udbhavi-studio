@@ -18,7 +18,7 @@
 
 ## Hosted data locations
 
-The proposed setup stores member projects, versions, chats, session records and authentication data in Neon PostgreSQL in Singapore. API and PDF Lambdas would also process drafts there. The Neon Free endpoint uses the public network with verified TLS. The proposed Bedrock client calls Mumbai under the India profile. CloudFront, login providers, email, monitoring, backups and support each have their own processing locations.
+Private staging and production currently process synthetic data only. Each uses Neon PostgreSQL and API and PDF Lambda functions in Singapore. The proposed beta would store member projects, versions, chats, sessions and authentication data there. The Neon Free endpoint uses the public network with verified TLS. The proposed Bedrock client calls Mumbai under the India profile. CloudFront, login providers, email, monitoring, backups and support each have their own processing locations.
 
 Before real uploads, confirm locations and terms with each provider, review cross-border processing for the intended audience and record the decision privately. Cover backups, subprocessors, retention, incident handling and deletion. Update notices before import, sign-in and AI use. If India-only storage is required, revisit Neon before launch. Keep user responses out of shared caches and redact callback queries and bodies at every layer.
 

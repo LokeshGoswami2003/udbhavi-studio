@@ -2,6 +2,8 @@
 
 [Launch plan](ROLLOUT.md) · Members only · Better Auth on Express and PostgreSQL
 
+**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in. The [private staging rehearsal](#private-staging-rehearsal) can enable selected social providers for an operator. Live staging callbacks still need verification.
+
 ## Sign-in experience
 
 Opening Studio displays one screen for registration and returning users. A visitor can request a code or choose a configured social provider. Only after verification can a member open the sample, import a file, preview, edit, use AI or download work. The initial cookie-free session check returns available methods without creating any database rows. There is no guest workspace, password form or transfer step.
@@ -31,7 +33,10 @@ The authenticated, rate-limited `POST /api/account/link` accepts a configured pr
 
 ## Registration checklist
 
-Keep fixed callback hostnames and separate credentials even while staging compute is offline. Keep staging restricted to authorized testers. Reserve distinct HTTPS origins, for example `https://staging.example.com` and `https://studio.example.com`. Create separate clients and secrets for each environment. Use the exact origin plus the path below. No wildcard domains, arbitrary PR callbacks or client-supplied return URLs. Use local clients or mock providers in development. Publish working home, privacy, terms, support and deletion pages and complete each provider's branding, domain and review requirements.
+Keep fixed callback hostnames and reserve separate production credentials. Use the exact staging stack `Origin` plus the path below. Keep existing local callbacks intact. No wildcard domains, arbitrary PR callbacks or client-supplied return URLs. Publish working home, privacy, terms, support and deletion pages and complete each provider's branding, domain and review requirements before launch.
+
+- [Google policy](https://developers.google.com/identity/protocols/oauth2/policies) requires a separate project per deployment tier. Create a [web client](https://console.cloud.google.com/auth/clients) in the staging project.
+- For a shared nonproduction [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app), add a callback in [Developer settings](https://github.com/settings/developers). For [LinkedIn](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow), add a redirect URL in the existing [app’s Auth tab](https://www.linkedin.com/developers/apps). Sharing a registration couples credential rotation and revocation across local and staging. Use separate clients if the environments need independent rotation.
 
 | Method | Configuration and minimal data | Verify before enabling |
 | --- | --- | --- |
@@ -39,6 +44,16 @@ Keep fixed callback hostnames and separate credentials even while staging comput
 | [GitHub](https://better-auth.com/docs/authentication/github) | OAuth App, `/api/auth/callback/github`, basic profile and `user:email`. Key on the immutable numeric ID. | Use verified primary email when available. Test private email and denial. No repository, workflow or organization scopes. [OAuth flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) |
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) | Request **Sign In with LinkedIn using OpenID Connect** in Products. Use `/api/auth/callback/linkedin` and `openid profile email`. | Complete app and organization checks where required. Confirm the [adapter](https://better-auth.com/docs/authentication/linkedin) receives a stable subject. Email and its verification claim can be absent. No profile import or posting. |
 | [Email OTP](https://better-auth.com/docs/plugins/email-otp) | SES transactional subdomain in the chosen region. Verify sender, DKIM, aligned SPF or DKIM and [DMARC](https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-dmarc.html). Use IAM to send through SES. | Request [production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) in that region. Test delivery, bounces, complaints, suppression and delayed codes. Configure a monitored reply/support inbox. |
+
+## Private staging rehearsal
+
+The [optional staging template](../infra/delivery/social.mjs) changes only the staging API settings and private gate. The standard template keeps sign-in blocked. No SQL change is required. The probe header continues to deny sign-in. The operator gets a separate expiring browser cookie, which CloudFront removes before forwarding. Email and Bedrock remain off.
+
+1. Confirm callbacks and consent for the test identities. Store only the selected provider pairs, such as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, in the staging Secrets Manager JSON record `udbhavi-staging/social`. Keep its version ID for `SocialVersion`. Use the [versioned secret references](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html) in the template. Rotate by updating this parameter with the new version ID.
+2. Run `node infra/delivery/social.mjs staging.json` for all three providers, or append names such as `github linkedin` to stage a subset. Run `node infra/delivery/staging-browser.mjs prepare` on the operator machine. This writes a random credential to the private user directory and prints only its digest and two-hour deadline. Each preparation replaces the local credential.
+3. Review an update change set for `udbhavi-staging` using `BrowserDigest`, `BrowserExpires`, `SocialVersion` and previous values for all existing parameters. Check drift first. Stop on any unexpected change, replacement, alias reset or IAM change. Keep the original stack expiry. Apply the reviewed update and run [Release Studio](DELIVERY.md#release-from-github) on main for staging only. The new API configuration takes effect when the workflow publishes a version and moves the live alias.
+4. Confirm an ordinary browser still gets 403. Run `node infra/delivery/staging-browser.mjs open` with Chrome installed and permission to describe the staging stack. The isolated window uses a host-only cookie valid for up to one hour. Sign in manually. Test cancellation, successful return, account linking, logout and revocation for each enabled provider. Use fictional résumé details. Keep callback queries, session cookies and personal details out of logs.
+5. Close the window and remove the local `~/.udbhavi-dev/staging-browser` credential. Browser expiry blocks further visits but leaves the API configuration in place. To disable the rehearsal, restore the [standard target](DELIVERY.md#bootstrap-a-private-target-separately) through a reviewed staging update, promote the resulting configuration and verify sign-in denial. Keep production unchanged.
 
 ## Server controls and checks
 

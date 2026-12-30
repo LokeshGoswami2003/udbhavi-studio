@@ -1,6 +1,6 @@
 # Udbhavi Studio · Product and engineering plan
 
-For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Development uses [PostgreSQL](POSTGRES.md) and [member sign-in](AUTHENTICATION.md). Three live social providers have returned successfully on loopback. Hosted verification and Lambda packaging follow. The product milestones below describe the existing app and its evaluation goals.
+For the public beta, follow the [launch plan](ROLLOUT.md) and [Lambda architecture](AWS-ROLLOUT.md). Development uses [PostgreSQL](POSTGRES.md) and [member sign-in](AUTHENTICATION.md). Three live social providers have returned successfully on loopback. The [first private release](DELIVERY.md#first-production-promotion) passed on staging and production. Hosted sign-in and live AI verification remain open. The product milestones below describe the existing app and its evaluation goals.
 
 **First release goal** — Help one person turn an existing résumé into a truthful, tailored PDF they would actually submit. Measure success by the time it takes to produce that PDF, the corrections needed after import, and whether the user can recover the original. For a summary of features, challenges solved, timeline and a demo script, see the [showcase & engineering story](SHOWCASE.md).
 
@@ -80,7 +80,7 @@ flowchart LR
 
 **Request boundaries.** The signed-out session check returns sign-in options only. Workspace requests require a valid member session. Writes also check ownership and project revision.
 
-**Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. The legacy single-host pilot uses a TLS proxy. The proposed hosted API uses API Gateway. Logs should contain request IDs, error classes, timings and token counts only. The [legacy runbook](DEPLOYMENT.md) describes the single-host workflow.
+**Local operation.** Run a single app instance on loopback. Use one writable data directory outside the release bundle. Vite runs as development middleware only. The legacy single-host pilot uses a TLS proxy. The hosted API runs on Lambda behind API Gateway. Logs should contain request IDs, error classes, timings and token counts only. The [legacy runbook](DEPLOYMENT.md) describes the single-host workflow.
 
 ## Assistant policy and provider choices
 
@@ -104,8 +104,9 @@ flowchart LR
 | 2 · Import reliability | Extend the existing DOCX and PDF column tests to scanned files and custom headings. Record source spans and unresolved fields. Explore importing a limited .tex subset as text. | Flag scans and ambiguous dates. On a 20-file authorized set, report per-field accuracy and missed links. Every omission is visible at review. Never execute user LaTeX. |
 | 3 · Role tailoring | Duplicate the baseline, match job requirements to evidence and explain which facts support each proposed change | Test 30 representative requests including prompt injection, absent skills and invented metrics. Unsupported claims must be flagged or turned into questions. |
 | 4 · Layout assistant | Automatic fitting, selectable text and approximate change highlights are in place. Verify reading order, font coverage and highlight accuracy on complex documents. | No text clipping in the fixture set. Preserve dates, links and experience under every template. Report any two-page result honestly. |
-| 5 · Temporary staging | Managed identity or verified email, account recovery and deletion, privacy notice, quotas by spend, monitoring, encrypted backup and tested restore | Prove deletion, rollback, restore and tenant isolation. Verify all paths with Bedrock disabled. Rehearse concurrent functions, database wake-up, interrupted writes and quota exhaustion, then remove temporary resources. |
-| 6 · Public beta | Allow self-service access after the release checks. Observe five consenting users and review costs, usability and uptime | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
+| 5 · Private delivery | Two persistent Lambda and Neon environments. A passing build on main deploys to staging, then the owner approves production. | [First promotion verified](DELIVERY.md#first-production-promotion) with matching packages and synthetic checks in both environments. Staging rollback and recovery passed. |
+| 6 · Hosted readiness | Verify hosted sign-in, account recovery and deletion, streaming, privacy controls, spend limits, monitoring and backups. | Rehearse isolated restore, concurrent functions, database wake-up, interrupted writes and quota exhaustion. Verify all core paths with Bedrock disabled. |
+| 7 · Public beta | Allow self-service access after the release checks. Observe five consenting users and review costs, usability and uptime | Proposed target is four of five users exporting a reviewed PDF in ten minutes, zero invented claims accepted, no missing experience and no unrecoverable edits. Report the measured results. |
 
 ### Questions for the first five sessions
 

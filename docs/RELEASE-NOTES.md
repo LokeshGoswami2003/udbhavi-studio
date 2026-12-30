@@ -1,5 +1,13 @@
 # Udbhavi Studio release notes
 
+## First private production release · 30 December 2026
+
+- Studio moved to PostgreSQL 17 and [Better Auth](AUTHENTICATION.md). Google, GitHub and LinkedIn sign-ins reached the same workspace locally using a matching verified email address.
+- The API, PDF preview and scheduled cleanup now run on separate Lambda functions. Staging and production each have a dedicated Neon Free database. The earlier [disposable test](TEMPORARY-STAGING.md#singapore-smoke-test) was removed after verification.
+- GitHub Actions now deploys passing builds from `main` to staging automatically. The owner approved [the first promotion](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219) of `96591df` to production. Both environments passed [post-deployment checks](DELIVERY.md#first-production-promotion). Staging also passed a rollback and recovery rehearsal on the prior build.
+
+Both environments remain private. Public sign-in, real email and Bedrock are disabled. See the [remaining launch work](ROLLOUT.md#implementation-order).
+
 ## Chat connection cleanup · 29 December 2026
 
 Studio now releases the response stream as soon as it receives the saved project or a final error, even if the server leaves the connection open. A [regression test](../tests/app.test.ts) checks that both outcomes reach the caller unchanged and that cleanup sends no extra requests.
