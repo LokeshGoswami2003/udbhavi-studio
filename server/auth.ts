@@ -59,6 +59,7 @@ function mailer(hosted: boolean): Delivery | undefined {
             },
           },
         }),
+        { abortSignal: AbortSignal.timeout(10000) },
       )
     } finally {
       client.destroy()
@@ -81,6 +82,9 @@ export function identity(
   const baseURL = origin || 'http://127.0.0.1:' + (process.env.PORT || 3030)
   const send = previewOnly ? undefined : (delivery ?? mailer(hosted))
   const localMail = !delivery && process.env.STUDIO_LOCAL_MAIL === 'true'
+  const recipient = process.env.STUDIO_OTP_RECIPIENT?.trim().toLowerCase()
+  if (process.env.STUDIO_OTP_RECIPIENT !== undefined && !z.email().safeParse(recipient).success)
+    throw new Error('Configure a valid STUDIO_OTP_RECIPIENT.')
   const socialProviders = previewOnly
     ? {}
     : {
@@ -94,6 +98,14 @@ export function identity(
   const daily = Number(process.env.AUTH_DAILY_EMAILS || 100)
   if (!Number.isSafeInteger(daily) || daily < 1) throw new Error('Invalid AUTH_DAILY_EMAILS')
   const cookieName = (hosted ? '__Host-' : '') + 'studio.session'
+  const otpDigest = (otp: string) =>
+    createHmac('sha256', secret)
+      .update('studio:otp:' + otp)
+      .digest('hex')
+  async function deliverCode({ email, otp }: { email: string; otp: string }) {
+    if (!send || (recipient && email.toLowerCase() !== recipient)) throw new Error('Email unavailable')
+    await send(email, otp)
+  }
   const auth = betterAuth({
     appName: 'Udbhavi Studio',
     baseURL,
@@ -155,16 +167,8 @@ export function identity(
         allowedAttempts: 3,
         otpLength: 6,
         resendStrategy: 'rotate',
-        storeOTP: {
-          hash: async (otp) =>
-            createHmac('sha256', secret)
-              .update('studio:otp:' + otp)
-              .digest('hex'),
-        },
-        async sendVerificationOTP({ email, otp }) {
-          if (!send) throw new Error('Email unavailable')
-          await send(email, otp)
-        },
+        storeOTP: { hash: async (otp) => otpDigest(otp) },
+        sendVerificationOTP: deliverCode,
       }),
     ],
   })
@@ -222,21 +226,45 @@ export function identity(
     .max(254)
     .toLowerCase()
     .refine((email) => !localMail || email.endsWith('@example.org'))
+  function checkRecipient(email: string) {
+    if (recipient && email !== recipient)
+      throw new Problem(403, 'Use the approved test email for private staging.')
+  }
   routes.post('/code', async (req, res) => {
     if (!send) throw new Problem(404, 'Email sign-in is unavailable.')
     const email = address.parse(req.body?.email)
+    checkRecipient(email)
     await store.hit('send:' + email, 1)
-    await store.hit('mail:' + new Date().toISOString().slice(0, 10), daily, 86400)
-    const result = await auth.api.sendVerificationOTP({
-      asResponse: true,
-      body: { email, type: 'sign-in' },
-    })
-    if (!result.ok) throw new Problem(503, 'Could not send a code. Please try again shortly.')
+    const day = new Date().toISOString().slice(0, 10)
+    try {
+      await store.hit('mail:' + day, daily, 86400)
+    } catch (error) {
+      if (!(error instanceof Problem) || error.status !== 429) throw error
+      throw new Problem(
+        429,
+        'Daily email limit reached. Try another sign-in method or come back tomorrow.',
+        Date.parse(day) + 86400000,
+      )
+    }
+    // Better Auth's send endpoint absorbs delivery failures. Issue the code with
+    // its server-only API and wait for the transport before telling the user.
+    const otp = await auth.api.createVerificationOTP({ body: { email, type: 'sign-in' } })
+    try {
+      await deliverCode({ email, otp })
+    } catch {
+      // Match the failed issuance only, even if a newer code replaced it.
+      await store.pool.query(
+        "DELETE FROM public.studio_verification WHERE identifier=$1 AND split_part(value, ':', 1)=$2",
+        ['sign-in-otp-' + email, otpDigest(otp)],
+      )
+      throw new Problem(503, 'We couldn’t send the code. Please try again in a minute.')
+    }
     res.json({ ok: true })
   })
   routes.post('/verify', async (req, res) => {
     if (!send) throw new Problem(404, 'Email sign-in is unavailable.')
     const { email, otp } = z.object({ email: address, otp: z.string().regex(/^\d{6}$/) }).parse(req.body)
+    checkRecipient(email)
     await store.hit('verify:' + email, 5)
     const invalid = () =>
       new Problem(400, 'That code is incorrect or expired. Check it or request a new one.')
@@ -254,8 +282,14 @@ export function identity(
   return {
     routes,
     link: (req: Request, res: Response) => startSocial(req, res, true),
-    options: { providers: enabled, email: !!send, localMail },
-    emailAvailable: (email: string) => !!send && address.safeParse(email).success,
+    options: {
+      providers: enabled,
+      email: !!send,
+      localMail,
+      ...(recipient && { restrictedEmail: true }),
+    },
+    emailAvailable: (email: string) =>
+      !!send && (!recipient || email.toLowerCase() === recipient) && address.safeParse(email).success,
     clear: (res: Response) =>
       res.clearCookie(cookieName, { path: '/', httpOnly: true, secure: hosted, sameSite: 'lax' }),
     async resolve(cookie?: string) {

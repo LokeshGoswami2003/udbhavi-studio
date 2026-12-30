@@ -9,7 +9,7 @@ export const providers = ['google', 'github', 'linkedin']
 // CloudFront separates cookies from request headers. Strip the private
 // credential before the origin receives the session and OAuth state cookies.
 // https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/functions-event-structure.html
-const gate = (enabled) => `var crypto = require('crypto');
+const gate = (enabled, email) => `var crypto = require('crypto');
 function valid(field, digest) {
   return field && !field.multiValue && /^[a-f0-9]{64}$/.test(field.value) &&
     crypto.createHash('sha256').update(field.value).digest('hex') === digest;
@@ -26,7 +26,7 @@ function handler(event) {
     return denied;
   if (/^\\/api\\/(auth|account\\/link)(\\/|$)/i.test(r.uri)) {
     if (!browser) return denied;
-    var start = r.method === 'POST' && (r.uri === '/api/auth/social' || r.uri === '/api/account/link');
+    var start = r.method === 'POST' && (r.uri === '/api/auth/social' || r.uri === '/api/account/link'${email ? " || r.uri === '/api/auth/code' || r.uri === '/api/auth/verify'" : ''});
     var callback = r.method === 'GET' && /^\\/api\\/auth\\/callback\\/(${enabled.join('|')})$/.test(r.uri);
     if (!start && !callback) return denied;
   }
@@ -35,7 +35,7 @@ function handler(event) {
   return r;
 }`
 
-export function socialTarget(enabled = providers) {
+export function socialTarget(enabled = providers, { email = false } = {}) {
   if (
     !enabled.length ||
     enabled.some((p) => !providers.includes(p)) ||
@@ -54,11 +54,53 @@ export function socialTarget(enabled = providers) {
     BrowserExpires: parameter('[1-9][0-9]{12}'),
     SocialVersion: parameter('[a-zA-Z0-9-]{32,64}'),
   })
-  Gate.Properties.FunctionCode = staging({ 'Fn::Sub': gate(enabled) }, Gate.Properties.FunctionCode)
+  Gate.Properties.FunctionCode = staging(
+    { 'Fn::Sub': gate(enabled, email) },
+    Gate.Properties.FunctionCode,
+  )
   const config = Api.Properties
   const variables = { ...config.Environment.Variables }
   delete variables.SES_FROM
   delete variables.SES_REGION
+  if (email) {
+    // The sandbox identity is also the only allowed recipient. Pin it to the
+    // same version as the social credentials so changing it triggers publication.
+    const mailbox =
+      '{{resolve:secretsmanager:udbhavi-staging/social:SecretString:SES_FROM::${SocialVersion}}}'
+    const address = { 'Fn::Sub': mailbox }
+    Object.assign(variables, {
+      SES_FROM: address,
+      SES_REGION: { Ref: 'AWS::Region' },
+      STUDIO_OTP_RECIPIENT: address,
+      AUTH_DAILY_EMAILS: '10',
+    })
+    template.Resources.StagingMail = {
+      Type: 'AWS::IAM::Policy',
+      Condition: 'PrivateStaging',
+      Properties: {
+        PolicyName: 'StagingSignIn',
+        Roles: [{ Ref: 'ApiRole' }],
+        PolicyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Action: 'ses:SendEmail',
+              Resource: {
+                'Fn::Sub':
+                  'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/' + mailbox,
+              },
+              Condition: {
+                StringEquals: { 'ses:FromAddress': address },
+                'ForAllValues:StringEquals': { 'ses:Recipients': [address] },
+                Null: { 'ses:Recipients': 'false' },
+              },
+            },
+          ],
+        },
+      },
+    }
+  }
   for (const provider of enabled) {
     for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
       const name = provider.toUpperCase() + '_' + field
@@ -73,13 +115,18 @@ export function socialTarget(enabled = providers) {
   config.Environment = staging({ Variables: variables }, config.Environment)
   // The release job also compares the description for configuration-only changes.
   config.Description = staging(
-    { 'Fn::Sub': 'Private staging ' + enabled.join(' ') + ' ${SocialVersion}' },
+    {
+      'Fn::Sub': 'Private staging ' + enabled.join(' ') + (email ? ' email' : '') + ' ${SocialVersion}',
+    },
     { Ref: 'AWS::NoValue' },
   )
   return template
 }
 
 if (import.meta.main) {
-  const [, , path, ...enabled] = process.argv
-  writeFileSync(path, JSON.stringify(socialTarget(enabled.length ? enabled : providers), null, 2))
+  const [, , path, ...args] = process.argv
+  const email = args.includes('--email')
+  const enabled = args.filter((arg) => arg !== '--email')
+  const template = socialTarget(enabled.length ? enabled : providers, { email })
+  writeFileSync(path, JSON.stringify(template, null, 2))
 }

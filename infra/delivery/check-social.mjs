@@ -63,7 +63,7 @@ assert.throws(() => browserCookie(stack, probe, now))
 assert.throws(() => browserCookie(stack, token, now + 10000))
 
 const code = gate['Fn::Sub'].replace(/\$\{(\w+)\}/g, (_, key) => parameters[key])
-function access(uri, method, value, header, time = now) {
+function access(uri, method, value, header, time = now, source = code) {
   const request = {
     uri,
     method,
@@ -73,7 +73,7 @@ function access(uri, method, value, header, time = now) {
   }
   if (value) request.cookies[cookieName] = typeof value === 'string' ? { value } : value
   if (header) request.headers['x-studio-stage'] = { value: header }
-  return runInNewContext(code + ';handler({request})', {
+  return runInNewContext(source + ';handler({request})', {
     request,
     Date: { now: () => time },
     require: () => ({ createHash }),
@@ -117,4 +117,57 @@ const health = access('/health', 'GET', undefined, probe, now + 10000)
 assert.equal(health.uri, '/health')
 assert.deepEqual(health.headers, {})
 assert.equal(access('/health', 'GET', undefined, probe, now + 11000).statusCode, 403)
-console.log('Private staging browser, social callbacks and probe isolation checks passed.')
+const mail = socialTarget(providers, { email: true }).Resources
+assert.ok(!template.Resources.StagingMail)
+for (const [id, resource] of Object.entries(template.Resources)) {
+  if (!['Api', 'Gate'].includes(id)) assert.deepEqual(mail[id], resource)
+}
+const [condition, { Variables: vars }, originalEnv] = mail.Api.Properties.Environment['Fn::If']
+assert.equal(condition, 'PrivateStaging')
+assert.deepEqual(originalEnv, original)
+assert.equal(vars.AUTH_DAILY_EMAILS, '10')
+assert.deepEqual(vars.SES_REGION, { Ref: 'AWS::Region' })
+assert.deepEqual(vars.STUDIO_OTP_RECIPIENT, vars.SES_FROM)
+assert.equal(
+  vars.SES_FROM['Fn::Sub'],
+  '{{resolve:secretsmanager:udbhavi-staging/social:SecretString:SES_FROM::${SocialVersion}}}',
+)
+assert.notDeepEqual(mail.Api.Properties.Description, Api.Properties.Description)
+assert.equal(mail.StagingMail.Condition, 'PrivateStaging')
+const policy = mail.StagingMail.Properties
+assert.deepEqual(policy.Roles, [{ Ref: 'ApiRole' }])
+assert.deepEqual(policy.PolicyDocument.Statement, [
+  {
+    Effect: 'Allow',
+    Action: 'ses:SendEmail',
+    Resource: {
+      'Fn::Sub':
+        'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/' +
+        vars.SES_FROM['Fn::Sub'],
+    },
+    Condition: {
+      StringEquals: { 'ses:FromAddress': vars.SES_FROM },
+      'ForAllValues:StringEquals': { 'ses:Recipients': [vars.SES_FROM] },
+      Null: { 'ses:Recipients': 'false' },
+    },
+  },
+])
+const [gateFlag, withMail, defaultGate] = mail.Gate.Properties.FunctionCode['Fn::If']
+assert.equal(gateFlag, 'PrivateStaging')
+assert.deepEqual(defaultGate, fallback)
+const mailCode = withMail['Fn::Sub'].replace(/\$\{(\w+)\}/g, (_, key) => parameters[key])
+for (const uri of ['/api/auth/code', '/api/auth/verify']) {
+  assert.equal(access(uri, 'POST', token, undefined, now, mailCode).uri, uri)
+  for (const [method, credential, header, time] of [
+    ['POST', undefined],
+    ['GET', token],
+    ['POST', undefined, probe],
+    ['POST', token, probe],
+    ['POST', token, undefined, now + 10000],
+  ])
+    assert.equal(access(uri, method, credential, header, time, mailCode).statusCode, 403)
+  assert.equal(access(uri + '/', 'POST', token, undefined, now, mailCode).statusCode, 403)
+}
+console.log(
+  'Private staging browser, social callbacks, restricted email and probe isolation checks passed.',
+)
