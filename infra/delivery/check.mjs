@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import './check-social.mjs'
 import { template } from './oidc.mjs'
 import { storage, target } from './target.mjs'
 import { template as synthetic } from '../staging/template.mjs'

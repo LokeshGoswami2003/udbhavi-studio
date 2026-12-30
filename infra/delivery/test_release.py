@@ -180,6 +180,26 @@ class Tests(unittest.TestCase):
                 r.Delivery().configure("different")
             self.assertEqual(cli.call_count, 1)
 
+    def test_configuration_only_publish(self):
+        digest = r.sha(b"code")
+        latest = {"v": "$LATEST", "r": "revision", "h": r.encoded(digest), "d": "new"}
+        previous = {**latest, "v": "2", "d": "old"}
+        current = {**latest, "v": "3"}
+        with patch("release.aws", return_value=[latest, current]) as cli:
+            self.assertEqual(r.Delivery().publish("fn", "version", digest), "3")
+            self.assertEqual(cli.call_count, 1)
+        with patch("release.aws", side_effect=[[latest, previous], current]) as cli:
+            self.assertEqual(r.Delivery().publish("fn", "version", digest), "3")
+            args = cli.call_args.args
+            self.assertEqual(args[:2], ("lambda", "publish-version"))
+            self.assertEqual(args[args.index("--revision-id") + 1], "revision")
+            self.assertEqual(args[args.index("--code-sha256") + 1], latest["h"])
+        with (
+            patch("release.aws", side_effect=[[latest, previous], previous]),
+            self.assertRaisesRegex(RuntimeError, "configuration"),
+        ):
+            r.Delivery().publish("fn", "version", digest)
+
     def test_publish_digest(self):
         with (
             patch(

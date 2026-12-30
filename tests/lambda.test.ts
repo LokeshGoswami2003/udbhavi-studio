@@ -271,3 +271,140 @@ test(
     assert.equal((await call(preview, request('preview', sample))).statusCode, 401)
   },
 )
+
+test('social sign-in crosses Lambda workers, keeps one workspace and rejects expired sessions', async (t) => {
+  const providers = ['google', 'github', 'linkedin']
+  const env = { ...process.env }
+  t.after(() => {
+    process.env = env
+  })
+  Object.assign(process.env, {
+    AWS_LAMBDA_FUNCTION_NAME: 'test',
+    PUBLIC_ORIGIN: origin,
+    BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+    STUDIO_LOCAL_MAIL: 'false',
+    ENABLE_BEDROCK: 'false',
+  })
+  delete process.env.SES_FROM
+  delete process.env.SES_REGION
+  for (const provider of providers) {
+    process.env[provider.toUpperCase() + '_CLIENT_ID'] = provider + '-fixture'
+    process.env[provider.toUpperCase() + '_CLIENT_SECRET'] = 'fixture'
+  }
+
+  const db = await disposable(true)
+  const stores = [openPostgres(db.url), openPostgres(db.url)]
+  const workers = stores.map((store) => gateway(buildApp(store).app, 'api', origin, key))
+  t.after(async () => {
+    await Promise.all(workers.map((w) => w.close()))
+    await Promise.all(stores.map((store) => store.close()))
+    await db.drop()
+  })
+  const [a, b] = workers
+  const email = 'private@example.org'
+  const profile = { name: 'Alex', email, email_verified: true }
+  // Give the Google fixture its own ephemeral signing key and public key endpoint.
+  const { generateKeyPairSync, sign } = await import('node:crypto')
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const now = Math.floor(Date.now() / 1000)
+  const data = [
+    { alg: 'RS256', kid: 'fixture' },
+    {
+      ...profile,
+      iss: 'https://accounts.google.com',
+      aud: 'google-fixture',
+      sub: 'google-1',
+      iat: now,
+      exp: now + 300,
+    },
+  ]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .join('.')
+  const idToken = data + '.' + sign('sha256', Buffer.from(data), privateKey).toString('base64url')
+  const token = { access_token: 'fixture', token_type: 'bearer' }
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString())
+    switch (url.origin + url.pathname) {
+      case 'https://oauth2.googleapis.com/token':
+        return Response.json({ ...token, id_token: idToken })
+      case 'https://www.googleapis.com/oauth2/v3/certs':
+        return Response.json({
+          keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256' }],
+        })
+      case 'https://github.com/login/oauth/access_token':
+      case 'https://www.linkedin.com/oauth/v2/accessToken':
+        return Response.json(token)
+      case 'https://api.github.com/user':
+        return Response.json({ id: 1234, login: 'fixture', name: 'Alex', email: null })
+      case 'https://api.github.com/user/emails':
+        return Response.json([{ email, verified: true, primary: true }])
+      case 'https://api.linkedin.com/v2/userinfo':
+        return Response.json({ ...profile, sub: 'linkedin-1' })
+      default:
+        throw new Error('Unexpected OAuth request')
+    }
+  })
+  const session = async (cookie = '') =>
+    (
+      await call(a, {
+        httpMethod: 'GET',
+        path: '/api/session',
+        headers: { ...headers, Cookie: cookie },
+      })
+    ).json()
+  assert.deepEqual((await session()).auth, { providers, email: false, localMail: false })
+  const sessions: string[] = []
+  for (const provider of providers) {
+    const start = await call(a, {
+      path: '/api/auth/social',
+      httpMethod: 'POST',
+      headers,
+      body: JSON.stringify({ provider, callbackURL: 'https://other.example/' }),
+    })
+    assert.equal(start.statusCode, 200)
+    const params = new URL(start.json().url).searchParams
+    const path = '/api/auth/callback/' + provider
+    assert.equal(params.get('redirect_uri'), origin + path)
+    assert.equal(params.get('client_id'), provider + '-fixture')
+    const state = params.get('state')
+    assert.ok(state)
+    const callback = {
+      path,
+      httpMethod: 'GET',
+      headers: {
+        'X-Studio-Origin': key,
+        'CloudFront-Viewer-Address': headers['CloudFront-Viewer-Address'],
+        'Sec-Fetch-Site': 'cross-site',
+        Cookie: start.cookies!.map((c) => c.split(';')[0]).join('; '),
+      },
+      queryStringParameters: { code: 'fixture', state },
+    }
+    const returned = await call(b, callback)
+    assert.equal(returned.statusCode, 302)
+    assert.equal(returned.headers.location, origin + '/')
+    const issued = returned.cookies?.find((c) => c.startsWith('__Host-studio.session='))
+    assert.ok(issued)
+    assert.match(issued, /HttpOnly.*Secure.*SameSite=Lax/i)
+    const cookie = issued.split(';')[0]
+    const workspace = await session(cookie)
+    assert.equal(workspace.account.email, email)
+    assert.equal(workspace.emailAvailable, false)
+    if (sessions.length) assert.deepEqual(workspace.projects, (await session(sessions[0])).projects)
+    sessions.push(cookie)
+    const replay = await call(a, callback)
+    assert.ok(!replay.cookies?.some((c) => c.startsWith('__Host-studio.session=')))
+  }
+  assert.deepEqual((await session(sessions[0])).linked.sort(), [...providers].sort())
+  const sql = stores[0].pool
+  assert.equal((await sql.query('SELECT FROM studio.owners')).rowCount, 1)
+  assert.equal(
+    (
+      await sql.query(
+        'SELECT FROM studio_account WHERE "accessToken" IS NULL AND "refreshToken" IS NULL AND "idToken" IS NULL',
+      )
+    ).rowCount,
+    3,
+  )
+  await sql.query('UPDATE studio_session SET "expiresAt"=now()')
+  for (const cookie of sessions) assert.equal((await session(cookie)).account, null)
+})

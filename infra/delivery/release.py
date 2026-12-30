@@ -247,14 +247,36 @@ class Delivery:
             "--function-name",
             name,
             "--query",
-            "Versions[].{v:Version,h:CodeSha256,r:RevisionId}",
+            "Versions[].{v:Version,h:CodeSha256,r:RevisionId,d:Description}",
         )
         latest = next(v for v in versions if v["v"] == "$LATEST")
         published = max(
             (v for v in versions if v["v"].isdigit()), key=lambda v: int(v["v"])
         )
         if latest["h"] == published["h"] == encoded(digest):
-            return published["v"]
+            if latest["d"] == published["d"]:
+                return published["v"]
+            # Changing the staging OAuth secret version updates the configuration
+            # of $LATEST only. Pin that configuration even when the ZIP is identical.
+            result = aws(
+                "lambda",
+                "publish-version",
+                "--function-name",
+                name,
+                "--code-sha256",
+                latest["h"],
+                "--revision-id",
+                latest["r"],
+                "--query",
+                "{v:Version,h:CodeSha256,d:Description}",
+            )
+            require(
+                result["v"].isdigit()
+                and result["h"] == latest["h"]
+                and result["d"] == latest["d"],
+                "Wrong Lambda configuration version",
+            )
+            return result["v"]
         result = aws(
             "lambda",
             "update-function-code",
