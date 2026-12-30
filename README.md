@@ -4,7 +4,7 @@ Describe your work to Kimi, watch your résumé update and export the PDF you se
 
 [Showcase & engineering story](docs/SHOWCASE.md) · [Access and credentials](docs/ACCESS.md) · [Product and architecture plan](docs/PLAN.md) · [Serverless architecture](docs/AWS-ROLLOUT.md) · [Workflow runs](https://github.com/LokeshGoswami2003/udbhavi-studio/actions)
 
-**[Project status and operations](docs/OPERATIONS.md) · 30 December 2026.** Private staging now offers Google, GitHub and LinkedIn sign-in during an authorized browser session. Production remains private with sign-in blocked. Both use AWS Lambda and separate Neon PostgreSQL databases. Hosted email and Kimi remain off.
+**[Project status and operations](docs/OPERATIONS.md) · 30 December 2026.** Private staging now offers Google, GitHub and LinkedIn sign-in during an authorized browser session. Production remains private with sign-in blocked. Both use AWS Lambda and separate Neon PostgreSQL databases. Staging email codes are restricted to one verified inbox. [Bedrock for staging](docs/DELIVERY.md#private-staging-bedrock) requires a separate operator update.
 
 Every push to `main` runs checks and deploys a passing build to staging. The owner can promote the same build in [Release Studio](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/workflows/release.yml) after reviewing staging. See the [first production release](docs/DELIVERY.md#setup-status-on-30-december-2026), [launch plan](docs/ROLLOUT.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
 

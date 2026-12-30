@@ -9,11 +9,22 @@
 3. To promote that build, the owner selects **Review deployments → production → Approve and deploy** in the same run. Reject the request to leave production unchanged. If main advances, use the newer run. If the artifacts expire, create a fresh run.
 4. For a retry without another merge, the owner can choose **Run workflow** on `main`. This defaults to staging only. Select **Offer production approval after staging succeeds** to include the production review. Review the [release checklist](RELEASE-CHECKLIST.md) before opening public access.
 
-**Private access.** Both sites return HTTP 403 to ordinary visitors. Each environment has its own probe header for deployment checks. A probe cannot use sign-in or account linking. Only staging accepts a separate [expiring browser cookie](AUTHENTICATION.md#renew-private-browser-access) for the operator. Production approval keeps the gate in place. Hosted mail and inference remain off. Use fictional résumé content.
+**Private access.** Both sites return HTTP 403 to ordinary visitors. Each environment has its own probe header for deployment checks. A probe cannot use sign-in or account linking. Only staging accepts a separate [expiring browser cookie](AUTHENTICATION.md#renew-private-browser-access) for the operator. Production approval keeps the gate in place. Production keeps mail and inference off. Use fictional résumé content.
 
 ## Setup status on 30 December 2026
 
 Protected main requires a pull request and a successful, up-to-date GitHub Actions `verify` check. Both GitHub environments accept only protected main. Production requires the owner's approval. Temporary AWS sessions passed the staging and production identity checks. Their trust policies matched the expected repository ID, workflow, branch and environment. Negative cases were checked by policy comparison. Run **Actions → [Check AWS identity](../.github/workflows/identity.yml)** for a fresh identity-only check. This skips all uploads and promotions.
+
+### Private staging Bedrock
+
+Deploy the reviewed code to private staging first. A merge alone leaves the current inference setting unchanged. The API uses its Lambda role. The browser receives no AWS keys. Production, preview, cleanup and the release roles have no model grant.
+
+1. Check the [model card and Standard rates](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html), current inference profile destinations, default project, [retention](PRIVACY.md) and invocation logging. Use fictional text only. Keep image review off.
+2. Generate the staging template with `node infra/delivery/social.mjs staging.json --email --bedrock`. Keep the current provider list, pinned secret version, gate parameters and expiry. With a temporary MFA session, compare the live template, aliases and drift. Expect only API environment and description changes plus the staging API role’s [Kimi permission](../infra/bedrock-runtime-policy.example.json). Reject replacements and unrelated changes.
+3. Apply the reviewed change set and publish through [Release Studio](#release-from-github) with production review off. Verify the live API configuration and private gate. For the synthetic smoke check pass `expect_bedrock=True` to [smoke](../infra/staging/probe.py). This check alone sends no inference requests. Separately test one streamed reply, replay the same turn ID, check stop and verify the usage receipts. Do not put prompts, answers, sessions or credentials in release records.
+4. To disable inference, remove only `--bedrock`, review the inverse changes and publish to staging again. Removing the policy also stops calls from older versions once IAM propagates. Verify that the role has lost the grant, the signed-in session reports AI off and editing and preview still work.
+
+The [staging settings](../server/bedrock.ts) reserve US$0.25 per provider attempt, including retries and cancelled requests that reached the ledger. The shared allowance is eight attempts per UTC day (US$2 reserved). The personal limit remains ten turns. These are application limits. AWS charges actual usage separately from the infrastructure estimate. At 30 December 2026 the India Standard rate was US$4.40 per million input tokens and US$22 per million output tokens. The planning allowance uses US$5.50 per million input tokens, 23 KiB of UTF-8 prompt text plus 1 KiB for framing at one token per byte, and 4,608 output tokens (about US$0.237). This estimates cost without an exact tokenizer. Check provider usage before increasing the limits or changing models. Oversized prompts are rejected before a reservation.
 
 ### Private social sign-in on staging
 

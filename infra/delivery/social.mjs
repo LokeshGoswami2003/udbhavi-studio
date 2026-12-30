@@ -2,6 +2,8 @@
 // the disposable stack retain the original probe-only gate.
 import { writeFileSync } from 'node:fs'
 import { target } from './target.mjs'
+import policy from '../bedrock-runtime-policy.example.json' with { type: 'json' }
+import { stagingBedrock } from '../../server/bedrock.ts'
 
 export const cookieName = '__Host-studio.stage'
 export const providers = ['google', 'github', 'linkedin']
@@ -35,7 +37,7 @@ function handler(event) {
   return r;
 }`
 
-export function socialTarget(enabled = providers, { email = false } = {}) {
+export function socialTarget(enabled = providers, { email = false, bedrock = false } = {}) {
   if (
     !enabled.length ||
     enabled.some((p) => !providers.includes(p)) ||
@@ -101,6 +103,24 @@ export function socialTarget(enabled = providers, { email = false } = {}) {
       },
     }
   }
+  if (bedrock) {
+    Object.assign(variables, stagingBedrock)
+    const document = structuredClone(policy)
+    const [profile, models] = document.Statement
+    const scoped = (value) => ({ 'Fn::Sub': value.replace('ACCOUNT_ID', '${AWS::AccountId}') })
+    profile.Resource = profile.Resource.map(scoped)
+    const condition = models.Condition.ArnEquals
+    condition['bedrock:InferenceProfileArn'] = scoped(condition['bedrock:InferenceProfileArn'])
+    template.Resources.StagingBedrock = {
+      Type: 'AWS::IAM::Policy',
+      Condition: 'PrivateStaging',
+      Properties: {
+        PolicyName: 'StagingKimi',
+        Roles: [{ Ref: 'ApiRole' }],
+        PolicyDocument: document,
+      },
+    }
+  }
   for (const provider of enabled) {
     for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
       const name = provider.toUpperCase() + '_' + field
@@ -116,7 +136,10 @@ export function socialTarget(enabled = providers, { email = false } = {}) {
   // The release job also compares the description for configuration-only changes.
   config.Description = staging(
     {
-      'Fn::Sub': 'Private staging ' + enabled.join(' ') + (email ? ' email' : '') + ' ${SocialVersion}',
+      'Fn::Sub':
+        'Private staging ' + enabled.join(' ') + (email ? ' email' : '') +
+        (bedrock ? ' ' + variables.AI_PRICE_REVISION + ' ' + variables.AI_DAILY_MICROS : '') +
+        ' ${SocialVersion}',
     },
     { Ref: 'AWS::NoValue' },
   )
@@ -126,7 +149,8 @@ export function socialTarget(enabled = providers, { email = false } = {}) {
 if (import.meta.main) {
   const [, , path, ...args] = process.argv
   const email = args.includes('--email')
-  const enabled = args.filter((arg) => arg !== '--email')
-  const template = socialTarget(enabled.length ? enabled : providers, { email })
+  const bedrock = args.includes('--bedrock')
+  const enabled = args.filter((arg) => arg !== '--email' && arg !== '--bedrock')
+  const template = socialTarget(enabled.length ? enabled : providers, { email, bedrock })
   writeFileSync(path, JSON.stringify(template, null, 2))
 }

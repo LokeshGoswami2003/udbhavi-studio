@@ -4,13 +4,16 @@
     {
       "Sid": "InvokeIndiaKimiProfile",
       "Effect": "Allow",
-      "Action": "bedrock:InvokeModel",
-      "Resource": "arn:aws:bedrock:ap-south-1:ACCOUNT_ID:inference-profile/in.moonshotai.kimi-k3.1"
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:ap-south-1:ACCOUNT_ID:inference-profile/in.moonshotai.kimi-k3.1",
+        "arn:aws:bedrock:ap-south-1:ACCOUNT_ID:project/default"
+      ]
     },
     {
       "Sid": "InvokeKimiOnlyViaIndiaProfile",
       "Effect": "Allow",
-      "Action": "bedrock:InvokeModel",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
       "Resource": [
         "arn:aws:bedrock:ap-south-1::foundation-model/moonshotai.kimi-k3.1",
         "arn:aws:bedrock:ap-south-2::foundation-model/moonshotai.kimi-k3.1"
