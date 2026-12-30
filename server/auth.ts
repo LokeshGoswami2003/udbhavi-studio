@@ -66,7 +66,12 @@ function mailer(hosted: boolean): Delivery | undefined {
   }
 }
 
-export function identity(store: PostgresStore, origin: string | undefined, delivery?: Delivery) {
+export function identity(
+  store: PostgresStore,
+  origin: string | undefined,
+  delivery?: Delivery,
+  previewOnly = false,
+) {
   const hosted =
     !!origin || !!process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NODE_ENV === 'production'
   if (hosted && !origin) throw new Error('PUBLIC_ORIGIN is required for hosted sign-in.')
@@ -74,15 +79,17 @@ export function identity(store: PostgresStore, origin: string | undefined, deliv
   if (!secret || secret.length < 32)
     throw new Error('Set a random BETTER_AUTH_SECRET of at least 32 characters.')
   const baseURL = origin || 'http://127.0.0.1:' + (process.env.PORT || 3030)
-  const send = delivery ?? mailer(hosted)
+  const send = previewOnly ? undefined : (delivery ?? mailer(hosted))
   const localMail = !delivery && process.env.STUDIO_LOCAL_MAIL === 'true'
-  const socialProviders = {
-    google: credentials('google'),
-    github: credentials('github'),
-    linkedin: credentials('linkedin'),
-  }
+  const socialProviders = previewOnly
+    ? {}
+    : {
+        google: credentials('google'),
+        github: credentials('github'),
+        linkedin: credentials('linkedin'),
+      }
   const enabled = providers.filter((p) => !!socialProviders[p])
-  if (!send && !enabled.length)
+  if (!previewOnly && !send && !enabled.length)
     throw new Error('Configure an email sender or a social sign-in provider.')
   const daily = Number(process.env.AUTH_DAILY_EMAILS || 100)
   if (!Number.isSafeInteger(daily) || daily < 1) throw new Error('Invalid AUTH_DAILY_EMAILS')
@@ -109,6 +116,7 @@ export function identity(store: PostgresStore, origin: string | undefined, deliv
       modelName: 'studio_session',
       expiresIn: lifetime / 1000,
       disableSessionRefresh: true,
+      deferSessionRefresh: previewOnly,
       cookieCache: { enabled: false },
     },
     verification: { modelName: 'studio_verification' },
@@ -255,9 +263,11 @@ export function identity(store: PostgresStore, origin: string | undefined, deliv
       const session = await auth.api.getSession({ headers: new Headers({ cookie }) })
       if (!session?.user.emailVerified) return
       const token = session.session.id
+      const owner = previewOnly ? await store.identify(token) : await store.member(token)
+      if (!owner) return
       return {
         token,
-        owner: await store.member(token),
+        owner,
         fresh: Date.now() - session.session.createdAt.getTime() < 300000,
       }
     },

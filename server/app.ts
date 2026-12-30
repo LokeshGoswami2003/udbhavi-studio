@@ -1,3 +1,4 @@
+import { readerAssets } from './reader.ts'
 import { clarifyDestination, copyPlan, forgetsJob, resetsChat, protectOriginal } from './conversation.ts'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { dirname, resolve } from 'node:path'
@@ -108,19 +109,24 @@ export function clientFiles() {
   })
 }
 
-export function buildApp(store: PostgresStore, dev = false, model?: Generate, delivery?: Delivery) {
+export function buildApp(
+  store: PostgresStore,
+  dev = false,
+  model?: Generate,
+  delivery?: Delivery,
+  previewOnly = false,
+) {
   const origin = process.env.PUBLIC_ORIGIN
   if (
     origin &&
     (!URL.canParse(origin) || !origin.startsWith('https://') || new URL(origin).origin !== origin)
   )
     throw new Error('PUBLIC_ORIGIN must be a canonical HTTPS origin without a path or trailing slash.')
-  const auth = identity(store, origin, delivery)
+  const auth = identity(store, origin, delivery, previewOnly)
   const app = express()
   const secure = Boolean(origin)
-  const bedrock = process.env.ENABLE_BEDROCK === 'true' && store.aiReady
+  const bedrock = !previewOnly && process.env.ENABLE_BEDROCK === 'true' && store.aiReady
   const visualReview = bedrock && process.env.KIMI_VISUAL_REVIEW === 'true'
-  const activeChats = new Map<string, AbortController>()
   const previews = recentLayouts()
   // The review comes back from an editable draft. Only credit Kimi for an
   // opening we actually returned to this owner, without retaining draft text.
@@ -161,20 +167,17 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
     }),
   )
   // Use a dedicated same-origin OCR worker. Only that worker needs WebAssembly.
-  for (const [name, asset] of Object.entries({
-    'worker.min.js': 'tesseract.js/dist/worker.min.js',
-    'core.js': 'tesseract.js-core/tesseract-core-lstm.wasm.js',
-    'eng.traineddata.gz': '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
-    'worker.min.js.LICENSE.txt': 'tesseract.js/dist/worker.min.js.LICENSE.txt',
-    'LICENSE.txt': 'tesseract.js-core/LICENSE',
-  })) {
+  for (const [name, asset] of Object.entries(readerAssets)) {
     app.get('/reader/' + name, (_, res) => {
       if (name === 'worker.min.js')
         res.set(
           'Content-Security-Policy',
           "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
         )
-      res.sendFile(resolve(import.meta.dirname, '../node_modules', asset), { maxAge: '1d' })
+      const file = dev
+        ? resolve(import.meta.dirname, '../node_modules', asset)
+        : resolve(import.meta.dirname, '../dist/reader', name)
+      res.sendFile(file, { maxAge: '1d' })
     })
   }
   app.get('/health', (_, res) => {
@@ -203,8 +206,17 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
       throw new Problem(403, 'Cross-site request denied.')
     next()
   })
-  api.use('/auth', auth.routes)
+  if (previewOnly) {
+    api.use((req, _res, next) => {
+      if (req.method !== 'POST' || req.path !== '/preview') throw new Problem(404, 'Unknown route.')
+      next()
+    })
+  } else api.use('/auth', auth.routes)
   api.use(async (req, res, next) => {
+    // Keep signed-out page loads free of database work. Enforce the shared
+    // request limit before looking up credentials on any warm worker.
+    if (secure && req.headers.cookie)
+      await store.hit('session:' + ipKeyGenerator(req.ip ?? 'unknown'), 240)
     const login = await auth.resolve(req.headers.cookie)
     if (!login) {
       if (req.method === 'GET' && req.path === '/session') {
@@ -281,7 +293,7 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
     const { pdf, layout } = await trackWork('preview', controller.signal, () =>
       compose(resume, controller.signal),
     )
-    previews.remember(res.locals.owner, resume, layout)
+    if (!previewOnly) previews.remember(res.locals.owner, resume, layout)
     res.set('X-Studio-Layout', encodeURIComponent(JSON.stringify({ ...layout, pagePlans: undefined })))
     res.type('application/pdf').send(pdf)
   })
@@ -298,8 +310,10 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
     const refundFailed = async () => {
       if (failed() && refund) await refund()
     }
+    res.locals.refundFailed = refundFailed
     res.once('close', () => {
-      void refundFailed().catch(() => console.error('Personal usage refund failed'))
+      if (!res.writableFinished)
+        void refundFailed().catch(() => console.error('Personal usage refund failed'))
     })
     return async (attempt: Attempt) => {
       checkAccess()
@@ -437,6 +451,11 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
     previews.forget(res.locals.owner)
     res.json({ ok: true })
   })
+  api.post('/projects/:id/stop', limiter(30, 'stop'), async (req, res) => {
+    const { turnId, thread } = z.object({ turnId: id, thread: id }).parse(req.body)
+    await store.stop(res.locals.owner, id.parse(req.params.id), thread, turnId, res.locals.token)
+    res.json({ ok: true })
+  })
   api.post('/projects/:id', async (req, res) => {
     const { owner } = res.locals
     const action = intent.parse(req.body)
@@ -460,7 +479,7 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
       const t = thread(p, ref.thread)
       if (ref.revision !== undefined && ref.revision !== (t.revision ?? 0))
         throw new Problem(409, 'This conversation changed. Reload before continuing.')
-      if (activeChats.has(t.id) || (await store.active(owner, t.id)))
+      if (await store.active(owner, t.id))
         throw new Problem(409, 'A reply is in progress in this chat. Try again when it finishes.')
       return t
     }
@@ -669,11 +688,6 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
           throw new Problem(409, 'This project changed. Reload to see the latest version.')
         if (action.revision !== undefined && action.revision !== (t.revision ?? 0))
           throw new Problem(409, 'This conversation changed. Reload before continuing.')
-        if (activeChats.has(t.id))
-          throw new Problem(
-            409,
-            'Another reply is in progress in this chat. Try again when it finishes.',
-          )
         const context = t.messages.slice(t.contextStart ?? 0)
         const clarify = action.ai && clarifyDestination(action.text, context)
         const plan = action.ai && !clarify ? copyPlan(action.text, context, t.jobDescription) : undefined
@@ -698,12 +712,7 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
         write.signal = controller.signal
         res.once('close', () => {
           controller.abort()
-          if (activeChats.get(t.id) === controller) activeChats.delete(t.id)
-          if (
-            write.turn &&
-            write.lease &&
-            (!res.writableFinished || res.locals.failed || res.statusCode >= 400)
-          )
+          if (write.turn && write.lease && !res.writableFinished)
             void store
               .interrupt(owner, write.turn, write.lease)
               .catch(() => console.error('Turn release failed'))
@@ -720,7 +729,23 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
             return
           }
         }
-        activeChats.set(t.id, controller)
+        // A gateway disconnect may never close our local HTTP socket. Check
+        // only during a live AI turn. The lease check at commit is authoritative.
+        const watch = async () => {
+          if (controller.signal.aborted) return
+          try {
+            if (!(await store.pending(owner, write.turn!, write.lease!))) {
+              controller.abort()
+              return
+            }
+          } catch {
+            controller.abort()
+            return
+          }
+          if (!controller.signal.aborted) timer = setTimeout(watch, 2000).unref()
+        }
+        let timer = action.ai ? setTimeout(watch, 2000).unref() : undefined
+        res.once('close', () => clearTimeout(timer))
         const writeEvent = (event: ChatEvent) => {
           if (!streaming || res.destroyed) return
           if (!res.headersSent) {
@@ -786,6 +811,8 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
             )
         } catch (error) {
           if (error instanceof Problem) throw error
+          if (controller.signal.aborted)
+            throw new Problem(409, 'This reply was interrupted. Your draft is still available.')
           if (error instanceof z.ZodError) {
             const field = error.issues[0]?.path.at(-1)
             throw new Problem(
@@ -898,12 +925,23 @@ export function buildApp(store: PostgresStore, dev = false, model?: Generate, de
   api.use(() => {
     throw new Problem(404, 'Unknown route.')
   })
-  api.use((e: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  api.use(async (e: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.destroyed) return
+    // Lambda may freeze as soon as the terminal event is sent.
+    res.locals.failed = true
+    const { owner, turn, lease, refundFailed } = res.locals
+    if (turn && lease)
+      await store.interrupt(owner, turn, lease).catch(() => console.error('Turn release failed'))
+    if (refundFailed) await refundFailed().catch(() => console.error('Personal usage refund failed'))
     if (res.destroyed) return
     const fail = (status: number, error: string, requestId?: string, resetAt?: number) => {
-      res.locals.failed = true
       // Once progress is visible the HTTP status is fixed. Carry the actual
       // failure code in the terminal event, including stale-version conflicts.
+      if (status === 429 && !res.headersSent)
+        res.set(
+          'Retry-After',
+          String(resetAt ? Math.max(1, Math.ceil((resetAt - Date.now()) / 1000)) : 60),
+        )
       if (res.headersSent) res.end(eventLine({ status, error, resetAt }))
       else res.status(status).json({ error, requestId, resetAt })
     }

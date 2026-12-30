@@ -23,17 +23,24 @@ export async function disposable(restricted = false, initialise = true) {
   try {
     await admin.query('CREATE DATABASE ' + name)
     if (initialise) await migrate(url.href)
+    let previewUrl: string | undefined
     if (restricted) {
       const password = randomUUID()
       await admin.query('CREATE ROLE ' + name + "_api LOGIN PASSWORD '" + password + "'")
       roles.push(name + '_api')
       await admin.query('CREATE ROLE ' + name + '_worker NOLOGIN')
       roles.push(name + '_worker')
-      await grantAccess(url.href, roles[0], roles[1])
+      const preview = new URL(url)
+      preview.username = name + '_preview'
+      preview.password = randomUUID()
+      await admin.query('CREATE ROLE ' + preview.username + " LOGIN PASSWORD '" + preview.password + "'")
+      roles.push(preview.username)
+      await grantAccess(url.href, roles[0], roles[1], roles[2])
+      previewUrl = preview.href
       url.username = roles[0]
       url.password = password
     }
-    return { url: url.href, drop }
+    return { url: url.href, previewUrl, drop }
   } catch (e) {
     await drop()
     throw e

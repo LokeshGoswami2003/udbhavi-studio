@@ -1,6 +1,6 @@
 # Serverless architecture and delivery
 
-[Launch plan](ROLLOUT.md) · 30 December 2026 · Proposed implementation
+[Launch plan](ROLLOUT.md) · 30 December 2026 · Local Lambda implementation, hosted validation pending
 
 AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The checked-in [deployment workflow](../.github/workflows/deploy.yml) targets the legacy EC2 pilot and lacks the PostgreSQL migration and runtime configuration. Do not dispatch it for this design. No always-on application host, load balancer, NAT gateway, private RDS instance or database proxy function is planned.
 
@@ -29,7 +29,23 @@ Keep one codebase and share validation, authorization, rendering and storage log
 
 Singapore is proposed for the API, Lambda and Neon to reduce latency on each database round trip. [Neon lists Singapore](https://neon.com/docs/introduction/regions) and currently omits Mumbai. Confirm the region before creating the project. Review [cross-border data processing](PRIVACY.md#hosted-data-locations) and test from India. Use the pooled Neon endpoint with verified TLS from Lambda outside a customer VPC. This uses a publicly reachable endpoint. Private connectivity would require a different design and cost review.
 
-Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) currently derives its endpoint from `AWS_REGION`. Add an independent Bedrock client region set to `ap-south-1` before running in Singapore. Leave the Lambda runtime region intact. Verify the SES sender and production access in its chosen region separately.
+Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) uses `BEDROCK_REGION` independently of the Lambda runtime region. The API requires the explicit value `ap-south-1` and configured spend limits when Bedrock is enabled. Verify the SES sender and production access in its chosen region separately.
+
+### Local Lambda verification
+
+Use Node 24.11 or newer in the 24.x series. After `npm ci`, run `npm run check`, `npm run build` and `npm run check:lambda`. The [packager](../scripts/check-lambda.mjs) installs locked production dependencies in a temporary directory, removes browser-only packages and source maps, checks file types and size, then exercises the functions, fonts, PDF worker and native image renderer with a simulated Lambda stream. Linux x64 CI runs `npm run check:lambda -- --archive` with zip and unzip installed. It tests a fresh extraction before saving `output/lambda.zip`. Keep the browser build in `dist/` separate. Production must validate the candidate on the actual runtime.
+
+Run `node --test tests/lambda.test.ts` with the [disposable PostgreSQL service](POSTGRES.md#test-without-cloud-access) for the HTTP and database integration tests. The [handler module](../server/lambda.mjs) exports three entry points for the same code package.
+
+| Node.js 24 handler | Configuration |
+| --- | --- |
+| `server/lambda.api` | REST proxy for `/api/{proxy+}` and optional `GET /health`. Supply the API login and configured [sign-in methods](AUTHENTICATION.md). |
+| `server/lambda.preview` | Only `POST /api/preview`. Supply the [preview login](POSTGRES.md#run-locally), omit provider credentials and deny mail and model permissions. |
+| `server/lambda.cleanup` | Only the cleanup login. Schedule separately with retries and a failure alarm. A successful invocation returns whether it acquired the shared sweep lock. |
+
+All three require a remote, TLS-verified `DATABASE_URL` and reject `DIRECT_DATABASE_URL`. Both HTTP functions require the same canonical HTTPS `PUBLIC_ORIGIN`, `BETTER_AUTH_SECRET` and a separate random `STUDIO_ORIGIN_SECRET` of at least 32 characters. Keep local mail off. Configure [streaming proxy integrations](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-streaming-lambda-configure.html) for both, including binary previews. The [gateway adapter](../server/gateway.ts) accepts REST events, limits decoded bodies to 384 KiB and streams the reply through a private loopback socket. CloudFront must overwrite `X-Studio-Origin` with the shared origin secret and supply `CloudFront-Viewer-Address` including the port. Forward cookies, all query values, `Origin`, `Content-Type`, `Accept`, `Sec-Fetch-Site` and `User-Agent`. Apply edge throttling before Lambda. Never log the origin secret or viewer cookies.
+
+Publish the entire website build including `reader/`. Serve the OCR worker with `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`. Keep this WebAssembly permission scoped to the worker. Verify scanned imports behind the CDN.
 
 ### Request and failure behavior
 
@@ -37,7 +53,7 @@ Keep the India Kimi profile. The [adapter](../server/assistant.ts#L472) currentl
 2. **Personal requests.** Disable caching for all API paths, including callbacks, exports and previews. Forward required cookies, query parameters, request methods and headers including `Origin` and `Accept`. Preserve separate `Set-Cookie` headers, status codes and `Cache-Control: no-store`. Test spoofed forwarding headers, direct gateway access, HTTPS and CSRF. Replace the current loopback trust assumption.
 3. **Sign-in.** Store OAuth state and member sessions in PostgreSQL. Verify callback and logout across workers. See [sign-in](AUTHENTICATION.md).
 4. **Chat.** Use [API Gateway REST response streaming](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html) with a Lambda proxy integration set to `STREAM` and a [streaming handler](https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html). Verify support in the chosen region. Test actual incremental delivery through CloudFront, gateway and adapter. Align origin idle, integration, function and model deadlines. Exercise long exports separately.
-5. **Interrupted edits.** A disconnect can leave a function running. Persist cancellation, turn ownership and result status. Recheck session, cancellation and revision before saving. Reconcile uncertain saves by turn ID. Preserve drafts and avoid automatic provider retries. Replace process-local [chat guards and opening attribution](../server/app.ts#L120) and rate limits with shared state. Treat caches as disposable.
+5. **Interrupted edits.** A disconnect can leave a function running. Stop sends a separate request keyed by project, chat and turn. PostgreSQL serializes it with claim and commit. The running worker checks the lease every two seconds during AI work. Verify cancellation before claim, during inference and after a successful save. Reconcile uncertain saves by turn ID. Preserve drafts and avoid automatic provider retries. Opening attribution, authenticated request limits and route quotas use shared data. The anonymous guard and layout cache are local optimizations.
 6. **Capacity.** Set per-function concurrency limits against measured Neon connection, CPU and memory headroom. Throttle expensive routes and signup independently. A preview surge must leave room for sign-in and saving. Show a retry time during overload. Test a stalled database and multiple users sharing one IP.
 
 ### Temporary staging
@@ -75,7 +91,7 @@ Before bootstrap, verify root and operator MFA, a tested recovery path and tempo
 
 Propose [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/what-is-sam.html) for infrastructure as code, pending approval. Review the exact change set and costs before creating resources. Separate provisioning from ordinary application releases.
 
-1. **Pull requests.** Require `verify` from GitHub Actions on an up-to-date PR to main with zero mandatory reviewers. The ruleset is a draft. Check enforcement separately. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Keep disposable PostgreSQL, fresh and upgrade migrations and package tests. Add provider mocks and infrastructure validation.
+1. **Pull requests.** The enabled main rule requires `verify` on an up-to-date PR with zero mandatory reviewers. Keep [CI](../.github/workflows/ci.yml) unprivileged and SHA-pinned. Keep disposable PostgreSQL, fresh and upgrade migrations, provider mocks and package tests. Add infrastructure validation before deployment.
 2. **Main.** Build once for the chosen Lambda Linux architecture and Node runtime. Include native dependencies, fonts, web assets, migration checksums and the infrastructure revision. Exercise the packaged handlers without network installs. Extend [release scanning](../scripts/check-release.mjs) and verify bundle size, PDF output and streaming. Exclude local data, test dumps and secrets.
 3. **Publish.** Store encrypted, versioned artifacts under immutable keys. Attest the manifest with commit, run, object versions, SHA-256 digests, schema compatibility and dependency inventory. Verify provenance before promotion. Keep the release bucket separate from website assets.
 4. **Promote.** Test the candidate on temporary staging and retain sanitized evidence bound to its manifest. Require an explicit production decision. Promote those exact bytes without rebuilding. Reject stale refs or unverified inputs and serialize releases per environment.

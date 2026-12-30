@@ -20,7 +20,7 @@ Require sign-in before opening the editor, sample, import, templates or export. 
 
 ## What the scan established
 
-At `526f197`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52593466218/job/162740662543) passed 41 unit and 21 browser tests through archive verification and upload. This checkpoint includes the guest-session isolation and custom-section preview fixes. It predates the local PostgreSQL implementation. The [development database checks](POSTGRES.md) and [local provider checks](AUTHENTICATION.md) cover the newer code. Repeat them on the release candidate behind HTTPS.
+At `441819d`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52712430608) passed through archive verification and upload. The local PostgreSQL and authentication run passed 250 backend tests and 71 browser tests. See the [development database checks](POSTGRES.md) and [local provider checks](AUTHENTICATION.md). The [Lambda handlers and packaging checks](AWS-ROLLOUT.md#local-lambda-verification) are a separate change. Repeat the integration checks on the release candidate behind HTTPS.
 
 | Area | Verified baseline | What could stop launch |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ At `526f197`, the [Linux main run](https://github.com/LokeshGoswami2003/udbhavi-
 | Identity | Better Auth replaces the password bridge. | Test real provider callbacks, email delivery, recovery and security controls in staging. |
 | Persistence | PostgreSQL holds member data, usage, history and shared limits. | Rehearse backup, restore and scheduled cleanup. |
 | AI | [Server adapter](../server/assistant.ts) supports streaming and non-streaming. Default daily limits are 10 personal turns and 50 shared attempts. PostgreSQL records provider-reported token counts and reserves a fixed amount per attempt. | [Sample IAM policy](../infra/bedrock-runtime-policy.example.json) only grants non-streaming invocation. Verify usage against provider billing and review retention before launch. Visual review requires opt-in on PostgreSQL. |
-| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs and main. The [manual workflow](../.github/workflows/deploy.yml) targets a single EC2 host. | Keep the old workflow out of beta deployment. The proposed solo-developer PR rule requires the `verify` check with zero required reviewers. It was prepared offline. Confirm enforcement separately. |
+| Delivery | [CI](../.github/workflows/ci.yml) verifies PRs and main. The main rule requires an up-to-date PR with a passing `verify` check and zero required reviewers. | The [manual workflow](../.github/workflows/deploy.yml) targets a single EC2 host. Keep it out of beta deployment. |
 
 ## Implementation order
 

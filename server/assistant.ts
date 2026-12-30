@@ -472,7 +472,7 @@ export function designPrompt(r: Resume, request: string, layout: Layout): ModelI
 
 export const generate: Generate = async ({ system, context, maxTokens, images, signal, timeoutMs, onDelta, onUsage }) => {
   const bedrock = createAmazonBedrock({
-    region: process.env.AWS_REGION || 'ap-south-1',
+    region: process.env.BEDROCK_REGION || 'ap-south-1',
     credentialProvider: credentials,
   })
   try {

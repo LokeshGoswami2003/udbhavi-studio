@@ -95,6 +95,15 @@ export async function sendChat(path: string, body: object, controls: ChatControl
   try {
     return await readReply(path,body,controls)
   } catch (error) {
+    if (controls.signal?.aborted && 'turnId' in body && 'thread' in body) {
+      // Abort closes the browser stream immediately. Explicitly stop the turn
+      // as well, since the gateway may keep the Lambda invocation running.
+      try {
+        await api(path + '/stop', { turnId: body.turnId, thread: body.thread }, 'POST', AbortSignal.timeout(5000))
+      } catch {
+        throw new Error('I couldn’t confirm the stop. Check the latest résumé before sending again.')
+      }
+    }
     controls.signal?.throwIfAborted()
     // A broken stream can mean the commit succeeded but the last packet
     // never arrived. Check the same thread with a read, never a second POST.

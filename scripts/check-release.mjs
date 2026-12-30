@@ -43,6 +43,8 @@ const allowed = [
   'AI_ATTEMPT_MICROS',
   'AI_DAILY_MICROS',
   'AWS_REGION',
+  'BEDROCK_REGION',
+  'STUDIO_ORIGIN_SECRET',
   'AWS_PROFILE',
   'BEDROCK_MODEL_ID',
   'ENABLE_BEDROCK',
@@ -99,12 +101,17 @@ if (archive) {
     }
   }
   for (const name of [
-    ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.(ts|sql)$/.test(name) && existsSync(name)),
+    ...sourceFiles.filter((name) => /^(?:server|shared)\/.+\.(ts|sql|mjs)$/.test(name) && existsSync(name)),
     ...sourceFiles
       .filter((name) => name.startsWith('public/') && existsSync(name))
       .map((name) => name.replace(/^public\//, 'dist/')),
     ...assets,
     'dist/index.html',
+    'dist/reader/worker.min.js',
+    'dist/reader/core.js',
+    'dist/reader/eng.traineddata.gz',
+    'dist/reader/LICENSE.txt',
+    'dist/reader/worker.min.js.LICENSE.txt',
     'dist/source-sans-LICENSE.txt',
     'server/fonts/BIZUDPGothic-Regular.ttf',
     'server/fonts/BIZUDPGothic-Bold.ttf',

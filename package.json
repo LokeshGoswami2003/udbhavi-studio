@@ -14,6 +14,7 @@
     "db:cleanup": "node --env-file-if-exists=.env server/cleanup.ts",
     "check": "tsc --noEmit",
     "backup": "node --env-file-if-exists=.env server/backup.ts",
+    "check:lambda": "node scripts/check-lambda.mjs",
     "check:release": "node scripts/check-release.mjs",
     "build": "vite build",
     "samples": "node scripts/templates.mjs --samples",

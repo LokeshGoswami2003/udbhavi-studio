@@ -1057,6 +1057,10 @@ export function Chat({
         : undefined,
     )
     activeTurn.current = null
+    if (controller.signal.aborted) {
+      lastAttempt.current = null
+      rememberAttempt(thread.id)
+    }
     if (!success) {
       if (lastAttempt.current && !controller.signal.aborted) rememberAttempt(thread.id, lastAttempt.current)
       if (sentDraft && quote && input.current?.value && request.endsWith(quote)) clear(selection)

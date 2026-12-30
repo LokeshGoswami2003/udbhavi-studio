@@ -659,7 +659,6 @@ function App() {
       const response = chat ? sendChat(path, body, chat) : api<Project>(path, body)
       const updated = await response.catch((error) => {
         chat?.onFailure?.(!error.status || error.status >= 500 || error.status === 429)
-        chat?.signal?.throwIfAborted()
         if (error.status === 409 && /changed|no longer current/i.test(error.message)) setConflict(true)
         if (error.status === 404 && /project not found/i.test(error.message)) {
           setConflict(true)
