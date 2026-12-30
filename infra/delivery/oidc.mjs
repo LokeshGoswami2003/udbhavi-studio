@@ -70,7 +70,8 @@ for (const env of ['staging', 'production']) {
                 ['lambda:UpdateFunctionCode', 'lambda:PublishVersion', 'lambda:ListVersionsByFunction'],
                 ...fn,
               ),
-              allow(['lambda:GetAlias', 'lambda:UpdateAlias'], ...fn.map((arn) => arn + ':live')),
+              // Lambda authorizes alias management against the parent function.
+              allow(['lambda:GetAlias', 'lambda:UpdateAlias'], ...fn),
               allow(
                 ['cloudformation:DescribeStacks'],
                 'arn:aws:cloudformation:ap-southeast-1:' + account + ':stack/' + name + '/*',

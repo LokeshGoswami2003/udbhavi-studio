@@ -19,7 +19,21 @@ for (const env of ['Staging', 'Production']) {
     condition[issuer + 'job_workflow_ref']['Fn::Sub'],
     '${Owner}/${Repository}/.github/workflows/deploy.yml@refs/heads/main',
   )
-  for (const statement of role.Policies[0].PolicyDocument.Statement) {
+  const statements = role.Policies[0].PolicyDocument.Statement
+  for (const action of ['lambda:GetAlias', 'lambda:UpdateAlias']) {
+    const resources = statements.filter((s) => s.Action.includes(action)).flatMap((s) => s.Resource)
+    assert.deepEqual(
+      resources.map((r) => r['Fn::Sub']).sort(),
+      ['api', 'cleanup', 'preview'].map(
+        (fn) =>
+          'arn:aws:lambda:ap-southeast-1:${AWS::AccountId}:function:udbhavi-' +
+          env.toLowerCase() +
+          '-' +
+          fn,
+      ),
+    )
+  }
+  for (const statement of statements) {
     for (const action of statement.Action) {
       assert.ok(!/\*|Delete|iam:|ssm:|Create|UpdateFunctionConfiguration/.test(action))
     }
@@ -32,7 +46,6 @@ for (const env of ['Staging', 'Production']) {
       )
       if (statement.Action.includes('secretsmanager:GetSecretValue'))
         assert.ok(arn.endsWith('/probe-??????'))
-      if (statement.Action.includes('lambda:UpdateAlias')) assert.ok(arn.endsWith(':live'))
     }
   }
 }
