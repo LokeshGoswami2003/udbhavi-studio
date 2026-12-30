@@ -2,6 +2,7 @@ import type { ChatControls, ChatStage } from '../shared/chat.ts'
 import type { Generate, ModelInput, TokenUsage } from './assistant.ts'
 import { Problem } from './store.ts'
 import { timeModel } from './turnMetrics.ts'
+import { maxPromptBytes, maxReplyTokens, stagingBedrock } from './bedrock.ts'
 
 // A provider throttle is retryable. A local daily limit with the same HTTP
 // status must stop before another request goes out.
@@ -27,6 +28,14 @@ export function modelTurn(
   async function call(input: ModelInput) {
     signal?.throwIfAborted()
     if (attempts >= limit) throw new Problem(429, 'This request reached its AI limit.')
+    const images = allowImages ? input.images : undefined
+    let maxTokens = input.maxTokens
+    if (process.env.AI_PRICE_REVISION === stagingBedrock.AI_PRICE_REVISION) {
+      const bytes = Buffer.byteLength(input.system) + Buffer.byteLength(JSON.stringify(input.context))
+      if (images?.length || bytes > maxPromptBytes)
+        throw new Problem(413, 'That’s too much for one reply. Try a new chat with a shorter résumé or job description.')
+      maxTokens = Math.min(maxTokens, maxReplyTokens)
+    }
     let refund: unknown
     const attempt: Attempt = {}
     let usage: TokenUsage | undefined
@@ -39,13 +48,13 @@ export function modelTurn(
       throw error
     }
     attempts++
-    const images = allowImages ? input.images : undefined
     const finish = timeModel(signal, images?.length ?? 0)
     // Reset any streamed text from an earlier attempt before starting a new call.
     if (attempts > 1) onResetStream?.()
     try {
       const raw = await model({
         ...input,
+        maxTokens,
         signal,
         images,
         onUsage: attempt.record

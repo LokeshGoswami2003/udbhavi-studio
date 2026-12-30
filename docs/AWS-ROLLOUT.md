@@ -6,7 +6,7 @@ AWS Lambda and Neon Free PostgreSQL are selected for the public beta. The [deliv
 
 ## Hosted architecture
 
-Both private environments use the architecture below. Staging offers [social sign-in](AUTHENTICATION.md#staging-results) behind a temporary browser gate. Production blocks sign-in. SES and Bedrock remain off in both environments.
+Both private environments use the architecture below. Staging offers [social sign-in](AUTHENTICATION.md#staging-results) behind a temporary browser gate. Production blocks sign-in. Staging also supports one verified SES inbox and [optional text-only Bedrock](DELIVERY.md#private-staging-bedrock). Production keeps both off.
 
 ~~~text
 Browser → HTTPS → CloudFront (one Studio origin)
@@ -109,7 +109,7 @@ The [delivery runbook](DELIVERY.md#what-ships) describes the promotion checks an
 
 ## AI and operational controls
 
-The [example policy](../infra/bedrock-runtime-policy.example.json) needs revision before chat. Allow both [`bedrock:InvokeModel`](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and [`bedrock:InvokeModelWithResponseStream`](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html) only for the intended target, applicable project including the default project, and required [India profile destinations](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html). Retain profile conditions on destination models. Verify current ARNs, policy conditions, routing, effective retention and logging in staging. Test both invocation modes, denial of other profiles, cancellation and quota exhaustion. Use fictional inputs within an approved spend limit.
+The [example policy](../infra/bedrock-runtime-policy.example.json) covers both [`bedrock:InvokeModel`](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and [`bedrock:InvokeModelWithResponseStream`](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html) only for the intended target, applicable project including the default project, and required [India profile destinations](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3-1-highspeed.html). Retain profile conditions on destination models. Verify current ARNs, policy conditions, routing, effective retention and logging in staging. Test both invocation modes, denial of other profiles, cancellation and quota exhaustion. Use fictional inputs within an approved spend limit.
 
 Add token, image and attempt accounting to [turnMetrics.ts](../server/turnMetrics.ts) and the provider adapter. Before each call reserve a conservative upper bound using validated input size, output limit, model tariff and remaining daily/monthly credits. Reject when uncertain. Count repairs and cancelled calls that reached AWS. Retain reservations until ambiguous usage is reconciled. No unlimited-user bypass in hosted mode. [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html) supplies delayed alerts. Application enforcement is separate.
 

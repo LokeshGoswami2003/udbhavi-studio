@@ -56,7 +56,7 @@ flowchart LR
   Guard --> API
 ```
 
-For the hosted architecture, see the [API, preview and cleanup functions](AWS-ROLLOUT.md#hosted-architecture). Both private environments passed synthetic session checks and keep Bedrock disabled. Staging also accepts social sign-in during an authorized browser session.
+For the hosted architecture, see the [API, preview and cleanup functions](AWS-ROLLOUT.md#hosted-architecture). Both private environments passed synthetic session checks. Staging supports social sign-in, restricted email codes and an optional [Bedrock configuration](DELIVERY.md#private-staging-bedrock). Production keeps these features off.
 
 ### Module map
 

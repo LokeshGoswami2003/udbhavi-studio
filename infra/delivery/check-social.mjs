@@ -168,6 +168,41 @@ for (const uri of ['/api/auth/code', '/api/auth/verify']) {
     assert.equal(access(uri, method, credential, header, time, mailCode).statusCode, 403)
   assert.equal(access(uri + '/', 'POST', token, undefined, now, mailCode).statusCode, 403)
 }
-console.log(
-  'Private staging browser, social callbacks, restricted email and probe isolation checks passed.',
-)
+const ai = socialTarget(providers, { email: true, bedrock: true }).Resources
+assert.ok(!mail.StagingBedrock)
+for (const [id, resource] of Object.entries(mail)) {
+  if (id !== 'Api') assert.deepEqual(ai[id], resource)
+}
+const [aiFlag, { Variables: settings }, aiFallback] = ai.Api.Properties.Environment['Fn::If']
+assert.equal(aiFlag, 'PrivateStaging')
+assert.deepEqual(aiFallback, original)
+assert.notDeepEqual(ai.Api.Properties.Description, mail.Api.Properties.Description)
+assert.deepEqual(settings, {
+  ...vars,
+  ENABLE_BEDROCK: 'true',
+  BEDROCK_MODEL_ID: 'in.moonshotai.kimi-k3.1',
+  BEDROCK_REGION: 'ap-south-1',
+  KIMI_VISUAL_REVIEW: 'false',
+  AI_PRICE_REVISION: 'kimi-in-standard-2026-12-30',
+  AI_ATTEMPT_MICROS: '250000',
+  AI_DAILY_MICROS: '5000000',
+  AI_SHARED_DAILY_CALLS: '20',
+})
+const grant = ai.StagingBedrock
+assert.equal(grant.Condition, 'PrivateStaging')
+assert.deepEqual(grant.Properties.Roles, [{ Ref: 'ApiRole' }])
+const statements = grant.Properties.PolicyDocument.Statement
+assert.equal(statements.length, 2)
+for (const statement of statements) {
+  assert.equal(statement.Effect, 'Allow')
+  assert.deepEqual(statement.Action, ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'])
+}
+const prefix = 'arn:aws:bedrock:ap-south-1:${AWS::AccountId}:'
+const profile = { 'Fn::Sub': prefix + 'inference-profile/' + settings.BEDROCK_MODEL_ID }
+assert.deepEqual(statements[0].Resource, [profile, { 'Fn::Sub': prefix + 'project/default' }])
+assert.deepEqual(statements[1].Resource, [
+  'arn:aws:bedrock:ap-south-1::foundation-model/moonshotai.kimi-k3.1',
+  'arn:aws:bedrock:ap-south-2::foundation-model/moonshotai.kimi-k3.1',
+])
+assert.deepEqual(statements[1].Condition, { ArnEquals: { 'bedrock:InferenceProfileArn': profile } })
+console.log('Private staging browser, social, email, Bedrock and probe isolation checks passed.')

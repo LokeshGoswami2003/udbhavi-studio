@@ -2,7 +2,7 @@
 
 [Launch plan](ROLLOUT.md) · Members only · Better Auth on Express and PostgreSQL
 
-**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in. Private staging offers Google, GitHub and LinkedIn to the operator. Production has no social providers. Email codes are off in both. See [staging results](#staging-results) and [browser access](#renew-private-browser-access).
+**Hosted status.** Both [private environments](DELIVERY.md#first-production-promotion) block public sign-in. Private staging offers Google, GitHub and LinkedIn to the operator. Production has no social providers. Staging supports a [single verified inbox](#private-staging-email-codes). Production email codes are off. See [staging results](#staging-results) and [browser access](#renew-private-browser-access).
 
 ## Sign-in experience
 
@@ -70,7 +70,7 @@ The operator's confirmation covers the browser test. Automated redirect checks s
 
 Use this procedure for initial setup or a provider change. For another test window with the same providers, use [browser renewal](#renew-private-browser-access).
 
-The [optional staging template](../infra/delivery/social.mjs) changes only the staging API settings and private gate. The standard template keeps sign-in blocked. No SQL change is required. The probe header continues to deny sign-in. The operator gets a separate expiring browser cookie, which CloudFront removes before forwarding. Email and Bedrock remain off.
+The [optional staging template](../infra/delivery/social.mjs) changes only the staging API settings and private gate. The standard template keeps sign-in blocked. No SQL change is required. The probe header continues to deny sign-in. The operator gets a separate expiring browser cookie, which CloudFront removes before forwarding. Email and Bedrock require separate flags. Preserve all active flags on subsequent updates.
 
 1. Confirm callbacks and consent for the test identities. Store only the selected provider pairs, such as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, in the staging Secrets Manager JSON record `udbhavi-staging/social`. Keep its version ID for `SocialVersion`. Use the [versioned secret references](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html) in the template. Rotate by updating this parameter with the new version ID.
 2. Run `node infra/delivery/social.mjs staging.json` for all three providers, or append names such as `github linkedin` to stage a subset. Run `node infra/delivery/staging-browser.mjs prepare` on the operator machine. This writes a random credential to the private user directory and prints only its digest and two-hour deadline. Each preparation replaces the local credential.
@@ -80,9 +80,9 @@ The [optional staging template](../infra/delivery/social.mjs) changes only the s
 
 ## Private staging email codes
 
-**Prepared, disabled by default.** The private staging stack currently has social sign-in only. Local development can still use the file inbox. The optional email configuration uses Amazon SES in the stack region. It needs no new domain or database migration.
+**Verified on private staging.** One real code reached the verified inbox in Spam, opened the existing Google-linked account and failed on replay. Signing out revoked the test session. Local development can still use the file inbox. The optional email configuration uses Amazon SES in the stack region. It needs no new domain or database migration.
 
-1. **Identity verified on 30 December 2026.** SES reported `SUCCESS` and `VerifiedForSendingStatus=true` for the Google-linked staging inbox in the stack region. No Studio code was sent. For a replacement inbox, [verify the address](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html) and follow the link in that inbox. The [SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) restricts recipients to verified identities or the simulator. This test uses one mailbox as sender and recipient.
+1. **Identity verified on 30 December 2026.** SES reported `SUCCESS` and `VerifiedForSendingStatus=true` for the Google-linked staging inbox in the stack region. For a replacement inbox, [verify the address](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html) and follow the link in that inbox. The [SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) restricts recipients to verified identities or the simulator. This test uses one mailbox as sender and recipient.
 2. Preserve all provider pairs in `udbhavi-staging/social`. Add `SES_FROM` with the exact verified lowercase address, save a new secret version and keep the previous version available for rollback. The template sets `STUDIO_OTP_RECIPIENT` to that same address. Keep the address out of source and release logs. It will be visible to operators with access to the resolved API settings and IAM policy.
 3. Deploy the reviewed application code to private staging first. Generate the optional template with `node infra/delivery/social.mjs staging.json --email`. Review the change set against the current social template. Supply the new `SocialVersion` and keep other parameters, including the existing deadlines. [Renew browser access](#renew-private-browser-access) separately if expired. Expect API settings, the private gate and one staging-only policy for the API role. Stop on any other effective change or replacement.
 4. Verify the [SES permission](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html) allows only `ses:SendEmail` from the selected identity to that inbox. The gate permits only POST for the two email routes with valid private browser access. The deployment probe still gets 403. Run [Release Studio](DELIVERY.md#release-from-github) on main with production review off to publish the configuration. Check the live alias, anonymous methods and social sign-in again.
@@ -111,4 +111,4 @@ Record progress separately for staging and production. The entries below refer t
 | Google OAuth | Identity owner | Separate project, stored link verified | Public audience, production callback and publishing checks |
 | GitHub OAuth | Identity owner | Shared nonproduction app, stored link verified | Dedicated production app, exact callback and private-email test |
 | LinkedIn OIDC | Identity owner | Redirect and cancellation passed, stored link unconfirmed | Verify return to the same workspace, missing email and production scopes |
-| SES | Operator | Sandbox, staging inbox verified. Restricted template tested offline. | Enable restricted staging delivery and test a real code. Review domain authentication, regional production access and bounce handling before launch. |
+| SES | Operator | Sandbox, one-inbox delivery and replay rejection verified. | Resolve spam placement. Review domain authentication, regional production access and bounce handling before launch. |

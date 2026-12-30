@@ -4,14 +4,14 @@
 
 ## Where the project stands
 
-30 December 2026 · Two persistent, private environments. The [editor](../README.md#building-with-the-coach) supports import, manual editing, version recovery, PDF preview and export without a model call. Hosted Kimi and outbound email are off. Real applicant uploads and public registration remain outside this test.
+30 December 2026 · Two persistent, private environments. The [editor](../README.md#building-with-the-coach) supports import, manual editing, version recovery, PDF preview and export without a model call. Private staging supports [one-inbox email codes](AUTHENTICATION.md#private-staging-email-codes) and a separate [Bedrock activation procedure](DELIVERY.md#private-staging-bedrock). Real applicant uploads and public registration remain outside this test.
 
 | Environment | Last verified release | Access and evidence |
 | --- | --- | --- |
-| Staging | [Stage only · 52783505233](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52783505233) at `d97b852`, all three live aliases on version 5 | Temporary browser access for social sign-in. [Provider results](AUTHENTICATION.md#staging-results) distinguish manual confirmation from stored links. |
+| Staging | [Stage only · 52793569533](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52793569533) at `f8e16cc`, all three live aliases on version 7 | Temporary browser access for social sign-in. [Provider results](AUTHENTICATION.md#staging-results) distinguish manual confirmation from stored links. |
 | Production | [First promotion · 52756126219](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219) at `96591df`, all three live aliases on version 2 | Private probes only. No social providers. |
 
-Each release above passed 22 synthetic HTTP checks plus a cleanup invocation. These were operator checks after delivery. The [automatic run for PR #8](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52781927803) reached staging version 4 before the sign-in settings were applied. Its production job was awaiting review at this checkpoint. The subsequent staging-only run deployed version 5 and skipped production. Two runs at one commit can have different artifacts and settings. Compare the run and manifest before promoting.
+Each release above passed 22 synthetic HTTP checks plus a cleanup invocation. These were operator checks after delivery. The [automatic run for PR #9](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52792287880) reached staging version 6 before email was enabled. The staging-only run published version 7 and skipped production. Two runs at one commit can have different artifacts and settings. Compare the run and manifest before promoting.
 
 **Access deadlines.** The staging browser window for this test ends at 17:27 UTC on 30 December 2026 (22:57 IST). It can be [renewed independently](AUTHENTICATION.md#renew-private-browser-access). Both environments deny all access through the gate from 12:32:31 UTC on 29 January 2027 unless extended. Decide whether to renew or retire the environments before then. Expiry leaves resources and charges in place.
 
@@ -60,7 +60,7 @@ foreach ($worker in 'api','preview','cleanup') {
 - **Build or staging failed.** Leave production alone. Check the failed job and the [promotion checks](DELIVERY.md#what-ships). Resolve an expired gate, schema mismatch or failed artifact check before retrying. A stale run needs a fresh candidate from main.
 - **Traffic moved.** Check whether automatic rollback finished. If interrupted, pause competing releases and use the environment’s versioned `builds/<commit>/<run>/<attempt>/manifest.json`. Compare the previous and candidate aliases and website object versions. Restore compatible versions under operator control, with HTML last. Verify health, access denial, session behavior, saved edits and PDF output again.
 - **Configuration or data problem.** Check the stack and secret version independently. An alias rollback cannot restore a CloudFront gate or reverse a migration. Preserve accepted writes. Follow the [database recovery drill](POSTGRES.md#backup-and-recovery-drill) and [incident procedure](PRIVACY.md#user-rights-and-incident-handling).
-- **Unexpected spend or activity.** Restrict the affected feature and check alarms, logs, retained versions, provider usage and cleanup. The private testing target is under US$5 per month for light use across both environments. It is an estimate. Check actual spend before raising limits.
+- **Unexpected spend or activity.** Restrict the affected feature and check alarms, logs, retained versions, provider usage and cleanup. The private infrastructure target is under US$5 per month for light use across both environments, excluding Bedrock. It is an estimate. Check actual spend before raising limits.
 
 ## How the deployment evolved
 

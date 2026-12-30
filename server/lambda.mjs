@@ -1,6 +1,7 @@
 // AWS Node.js 24 supplies awslambda. Each function config selects one export.
 // Initialize once per execution environment, leaving cleanup independent of HTTP.
 import { connection } from './database.ts'
+import { stagingBedrock } from './bedrock.ts'
 
 function runtimeDatabase() {
   const url = process.env.DATABASE_URL
@@ -18,12 +19,13 @@ async function start(target) {
     process.env.STUDIO_LOCAL_MAIL === 'true'
   )
     throw new Error('Invalid hosted origin, origin secret or mail configuration.')
-  if (
-    target === 'api' &&
-    process.env.ENABLE_BEDROCK === 'true' &&
-    process.env.BEDROCK_REGION !== 'ap-south-1'
-  )
-    throw new Error('Configure the India Bedrock endpoint separately from Lambda.')
+  if (target === 'api' && process.env.ENABLE_BEDROCK === 'true') {
+    if (process.env.AWS_LAMBDA_FUNCTION_NAME !== 'udbhavi-staging-api')
+      throw new Error('Bedrock is restricted to the private staging API.')
+    for (const [key, value] of Object.entries(stagingBedrock)) {
+      if (process.env[key] !== value) throw new Error('Invalid staging Bedrock setting: ' + key)
+    }
+  }
   const url = runtimeDatabase()
   const [{ buildApp }, { gateway }, { openPostgres }] = await Promise.all([
     import('./app.ts'),

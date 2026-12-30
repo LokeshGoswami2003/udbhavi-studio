@@ -55,13 +55,35 @@ async function invoke(fn, path, method = 'GET') {
 process.env.DIRECT_DATABASE_URL = process.env.DATABASE_URL
 await assert.rejects(handlers.cleanup(), /remote runtime database/)
 delete process.env.DIRECT_DATABASE_URL
-process.env.ENABLE_BEDROCK = 'true'
-const wrongRegion = await import('./server/lambda.mjs?wrong-region')
-await assert.rejects(invoke(wrongRegion.api, '/api/session'), /India Bedrock/)
-process.env.BEDROCK_REGION = 'ap-south-1'
-const noBudget = await import('./server/lambda.mjs?missing-budget')
-await assert.rejects(invoke(noBudget.api, '/api/session'), /spend limits/)
-delete process.env.ENABLE_BEDROCK
+const { stagingBedrock } = await import('./server/bedrock.ts')
+const staging = { ...stagingBedrock, AWS_LAMBDA_FUNCTION_NAME: 'udbhavi-staging-api' }
+for (const [key, value] of [
+  ['AWS_LAMBDA_FUNCTION_NAME', 'udbhavi-production-api'],
+  ['BEDROCK_REGION', process.env.AWS_REGION],
+  ['BEDROCK_MODEL_ID', 'other'],
+  ['KIMI_VISUAL_REVIEW', 'true'],
+  ['AI_DAILY_MICROS', undefined],
+  ['AI_ATTEMPT_MICROS', '1'],
+  ['AI_SHARED_DAILY_CALLS', '21'],
+  ['AI_PRICE_REVISION', 'unknown'],
+]) {
+  Object.assign(process.env, staging)
+  if (value === undefined) delete process.env[key]
+  else process.env[key] = value
+  const invalid = await import('./server/lambda.mjs?' + key)
+  await assert.rejects(invoke(invalid.api, '/api/session'), {
+    message: key === 'AWS_LAMBDA_FUNCTION_NAME'
+      ? 'Bedrock is restricted to the private staging API.'
+      : 'Invalid staging Bedrock setting: ' + key,
+  })
+}
+Object.assign(process.env, staging)
+const valid = await import('./server/lambda.mjs?staging')
+const anonymous = await invoke(valid.api, '/api/session')
+assert.equal(anonymous.status, 200)
+assert.equal(anonymous.json.bedrock, false)
+for (const key of Object.keys(stagingBedrock)) delete process.env[key]
+process.env.AWS_LAMBDA_FUNCTION_NAME = 'smoke'
 assert.equal((await invoke(handlers.api, '/health')).status, 200)
 delete process.env.GOOGLE_CLIENT_ID
 delete process.env.GOOGLE_CLIENT_SECRET

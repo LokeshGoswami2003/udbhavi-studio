@@ -12,7 +12,7 @@
 - The API, PDF preview and scheduled cleanup now run on separate Lambda functions. Staging and production each have a dedicated Neon Free database. The earlier [disposable test](TEMPORARY-STAGING.md#singapore-smoke-test) was removed after verification.
 - GitHub Actions now deploys passing builds from `main` to staging automatically. The owner approved [the first promotion](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52756126219) of `96591df` to production. Both environments passed [post-deployment checks](DELIVERY.md#first-production-promotion). Staging also passed a rollback and recovery rehearsal on the prior build.
 
-Both environments remain private. Public sign-in, real email and Bedrock are disabled. See the [remaining launch work](ROLLOUT.md#implementation-order).
+Both environments remain private. PR #9 enabled [one-inbox email codes](AUTHENTICATION.md#private-staging-email-codes) on staging after a separate configuration update. The [Bedrock option](DELIVERY.md#private-staging-bedrock) is limited to private staging. Public sign-in remains blocked. See the [remaining launch work](ROLLOUT.md#implementation-order).
 
 ## Chat connection cleanup · 29 December 2026
 

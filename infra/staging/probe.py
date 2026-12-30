@@ -13,7 +13,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def smoke(stage, outputs, values, fixture):
+def smoke(stage, outputs, values, fixture, *, expect_bedrock=False):
     origin = outputs["Origin"]
     if not re.fullmatch(r"https://[a-z0-9]+\.cloudfront\.net", origin):
         raise RuntimeError("Unexpected CloudFront domain")
@@ -107,7 +107,7 @@ def smoke(stage, outputs, values, fixture):
 
         first = login()
         welcome = call("/api/session", cookie=first)
-        if welcome["bedrock"] or not welcome["account"]:
+        if welcome["bedrock"] is not expect_bedrock or welcome["visualReview"] or not welcome["account"]:
             raise RuntimeError("Unexpected session")
         path = "/api/projects/" + welcome["projects"][0]["id"]
         original = call(path, cookie=first)
