@@ -99,21 +99,8 @@ for (const env of ['staging', 'production']) {
     if (social) {
       const original = domainTarget(env, 'open').Resources
       for (const key of Object.keys(r))
-        if (!['Api', 'Gate'].includes(key)) assert.deepEqual(r[key], original[key])
-      assert.ok(r.Api.Properties.Description['Fn::Sub'].includes('${SocialVersion}'))
-      for (const provider of ['google', 'github', 'linkedin']) {
-        for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
-          const key = provider.toUpperCase() + '_' + field
-          assert.equal(
-            vars[key]['Fn::Sub'],
-            '{{resolve:secretsmanager:udbhavi-' +
-              env +
-              '/social:SecretString:' +
-              key +
-              '::${SocialVersion}}}',
-          )
-        }
-      }
+        if (key !== 'Gate') assert.deepEqual(r[key], original[key])
+      assert.equal(template.Outputs.SocialVersion.Value.Ref, 'SocialVersion')
     } else assert.ok(!JSON.stringify(template).includes('/social:'))
     assert.ok(!r.StagingMail && !r.StagingBedrock)
     assert.equal(

@@ -180,20 +180,8 @@ export function domainTarget(environment, phase) {
   Object.assign(r.Api.Properties.Environment.Variables, { SES_FROM: sender, AUTH_DAILY_EMAILS: daily })
   if (social) {
     p.SocialVersion = { Type: 'String', AllowedPattern: '[a-zA-Z0-9-]{32,64}' }
-    const api = r.Api.Properties
-    api.Description = sub(api.Description + ' social ${SocialVersion}')
-    for (const provider of providers) {
-      for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
-        const key = provider.toUpperCase() + '_' + field
-        api.Environment.Variables[key] = sub(
-          '{{resolve:secretsmanager:udbhavi-' +
-            environment +
-            '/social:SecretString:' +
-            key +
-            '::${SocialVersion}}}',
-        )
-      }
-    }
+    // Release Actions apply the pinned credentials to the unpublished API.
+    outputs.SocialVersion = { Value: ref('SocialVersion') }
   }
   r.SignInMail = {
     Type: 'AWS::IAM::Policy',
