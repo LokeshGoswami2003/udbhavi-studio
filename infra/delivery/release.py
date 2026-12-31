@@ -108,15 +108,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def probe(origin, token, index):
+def probe(origin, token, index, public_origin=None, *, baseline=False):
     opener = urllib.request.build_opener(NoRedirect())
 
-    def call(path, status, data=None):
+    def call(path, status, data=None, viewer=None):
         request = urllib.request.Request(
             origin + path,
             data=data,
             headers={
-                "Origin": origin,
+                "Origin": viewer or origin,
                 "X-Studio-Stage": token,
                 "Content-Type": "application/json",
             },
@@ -126,6 +126,10 @@ def probe(origin, token, index):
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
+            # During the first domain cutover the old preview alias still
+            # requires the distribution origin. Never relax the candidate check.
+            if baseline and viewer and response.status == 403 and path == "/api/preview":
+                return call(path, status, data)
             require(response.status == status, "Unexpected response for " + path)
             return response.read()
 
@@ -133,7 +137,7 @@ def probe(origin, token, index):
     require(
         json.loads(call("/api/session", 200))["account"] is None, "Unexpected session"
     )
-    call("/api/preview", 401, b"{}")
+    call("/api/preview", 401, b"{}", public_origin)
     if index is not None:
         require(sha(call("/", 200)) == index, "Wrong site entry point")
 
@@ -310,8 +314,15 @@ class Delivery:
         )
         outputs = {x["OutputKey"]: x["OutputValue"] for x in stack["Outputs"]}
         self.origin = outputs["Origin"]
+        self.public_origin = outputs.get("PublicOrigin")
+        expected = (
+            "https://stage.udbhavi.in"
+            if self.name == "udbhavi-staging"
+            else "https://udbhavi.in"
+        )
         require(
             re.fullmatch(r"https://[a-z0-9]+\.cloudfront\.net", self.origin)
+            and self.public_origin in (None, expected)
             and outputs["WebsiteBucket"] == self.site,
             "Unexpected target",
         )
@@ -329,10 +340,10 @@ class Delivery:
         )["SecretString"]
         require(re.fullmatch("[a-f0-9]{64}", self.token), "Invalid probe credential")
 
-    def health(self, index):
+    def health(self, index, *, baseline=False):
         for attempt in range(4):
             try:
-                probe(self.origin, self.token, index)
+                probe(self.origin, self.token, index, self.public_origin, baseline=baseline)
                 return
             except (RuntimeError, OSError, ValueError, KeyError):
                 if attempt == 3:
@@ -379,7 +390,7 @@ class Delivery:
             except Exception:  # noqa: BLE001 - attempt every remaining recovery action
                 errors.append(key)
         require(not errors, "Rollback incomplete. Inspect saved release manifest")
-        self.health(self.previous_digest)
+        self.health(self.previous_digest, baseline=True)
         print(
             "Restored previous aliases and website. Recovery checks passed.", flush=True
         )
@@ -413,7 +424,7 @@ class Delivery:
                     str(path),
                 )
                 self.previous_digest = sha(path.read_bytes())
-        self.health(self.previous_digest)
+        self.health(self.previous_digest, baseline=True)
         old = {
             self.name + "-" + key: self.alias(self.name + "-" + key)
             for key in FUNCTIONS

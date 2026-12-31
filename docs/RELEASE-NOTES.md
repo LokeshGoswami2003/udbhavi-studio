@@ -1,5 +1,16 @@
 # Udbhavi Studio release notes
 
+## Private staging Bedrock
+
+30 December 2026 · [PR #10](https://github.com/LokeshGoswami2003/udbhavi-studio/pull/10) shipped as `53ff7d9`. The [staging-only release](https://github.com/LokeshGoswami2003/udbhavi-studio/actions/runs/52800813945) published version 9 after the [AWS configuration change](DELIVERY.md#private-staging-bedrock). Production stayed on version 2 with AI off. The operator verified the package hashes, website, live aliases, 22 HTTP checks and cleanup.
+
+Live API checks used fictional text through CloudFront and API Gateway. These timings describe one run.
+
+- The first progress event arrived in 375 ms. The first text arrived in 3,387 ms and the reply finished in 3,544 ms across nine chunks. A follow-up with a JSON response took 3,695 ms. Both replies left the document unchanged. Replaying each request returned the same project with no extra model attempt.
+- A non-streaming import took 3,006 ms. The one-page result retained the fictional name, training count and troubleshooting work.
+- The first Stop request returned HTTP 409 after the reply finished. A separate Lambda worker started cold during that request. The repeat Stop succeeded in 498 ms and the stream reported interruption. The saved project and conversation stayed unchanged. Personal usage was refunded. Recheck cold starts and how the editor handles an already completed reply before beta.
+- The two live AI test accounts were deleted and both sessions were rejected afterwards. The shared ledger retained five attempts, reserving $1.25 of the $5 UTC daily allowance. Four completed calls reported 4,898 input and 2,533 output tokens, about $0.077 at [India Standard rates](https://aws.amazon.com/bedrock/pricing/). The cancelled call returned no token counts. Reconcile against billing before treating this as total cost.
+
 ## Private staging sign-in · 30 December 2026
 
 - [PR #8](https://github.com/LokeshGoswami2003/udbhavi-studio/pull/8) added temporary browser access to staging and publication of a changed social configuration even when the Lambda ZIP is unchanged.
