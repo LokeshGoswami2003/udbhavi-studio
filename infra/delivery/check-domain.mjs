@@ -26,7 +26,7 @@ for (const env of ['staging', 'production']) {
     BrowserExpires: 1900000000000,
     BrowserDigest: digest(cookie),
   }
-  for (const phase of ['tls', 'verify', 'open']) {
+  for (const phase of ['tls', 'verify', 'open', 'social']) {
     const template = domainTarget(env, phase)
     const r = template.Resources
     const edge = r.Edge.Properties.DistributionConfig
@@ -95,7 +95,26 @@ for (const env of ['staging', 'production']) {
     assert.equal(vars.PUBLIC_ORIGIN, origin)
     assert.equal(r.Preview.Properties.Environment.Variables.PUBLIC_ORIGIN, origin)
     assert.equal(vars.ENABLE_BEDROCK, 'false')
-    assert.ok(!JSON.stringify(template).includes('/social:'))
+    const social = phase === 'social'
+    if (social) {
+      const original = domainTarget(env, 'open').Resources
+      for (const key of Object.keys(r))
+        if (!['Api', 'Gate'].includes(key)) assert.deepEqual(r[key], original[key])
+      assert.ok(r.Api.Properties.Description['Fn::Sub'].includes('${SocialVersion}'))
+      for (const provider of ['google', 'github', 'linkedin']) {
+        for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
+          const key = provider.toUpperCase() + '_' + field
+          assert.equal(
+            vars[key]['Fn::Sub'],
+            '{{resolve:secretsmanager:udbhavi-' +
+              env +
+              '/social:SecretString:' +
+              key +
+              '::${SocialVersion}}}',
+          )
+        }
+      }
+    } else assert.ok(!JSON.stringify(template).includes('/social:'))
     assert.ok(!r.StagingMail && !r.StagingBedrock)
     assert.equal(
       r.SignInMail.Properties.PolicyDocument.Statement[0].Condition.StringEquals['ses:FromAddress'],
@@ -121,13 +140,20 @@ for (const env of ['staging', 'production']) {
       assert.deepEqual(Object.keys(result.cookies), ['session'])
       assert.equal(request(path, { ...post, from: 'https://other.udbhavi.in' }).statusCode, 403)
     }
-    for (const path of [
-      '/api/auth/social',
-      '/api/account/link',
-      '/api/auth/code/',
-      '/api/auth/verify/',
-      '/api/auth/callback/google',
-    ])
+    for (const path of ['/api/auth/social', '/api/account/link']) {
+      assert.equal(request(path, post).uri === path, social)
+      assert.equal(request(path, { pass }).statusCode, 403)
+      assert.equal(request(path, { ...post, from: 'https://other.udbhavi.in' }).statusCode, 403)
+    }
+    for (const provider of ['google', 'github', 'linkedin']) {
+      const path = '/api/auth/callback/' + provider
+      assert.equal(request(path, { pass }).uri === path, social)
+      assert.equal(request(path, post).statusCode, 403)
+      assert.equal(request(path, { name: privateHost, probe: token }).statusCode, 403)
+    }
+    for (const path of ['/api/auth/callback/unknown', '/api/auth/callback/google/', '/api/auth/session'])
+      assert.equal(request(path, { pass }).statusCode, 403)
+    for (const path of ['/api/auth/code/', '/api/auth/verify/', '/api/auth/callback/google'])
       assert.equal(request(path, post).statusCode, 403)
   }
 }
