@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      migrate_social:
+        description: Apply the commit-bound social sign-in configuration before promotion
+        type: boolean
+        default: false
       request_production:
         description: Offer production approval after staging succeeds
         type: boolean
@@ -26,7 +30,10 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/deploy.yml
+    secrets:
+      SOCIAL_MIGRATION: ${{ secrets.SOCIAL_MIGRATION }}
     with:
+      migrate_social: ${{ github.event_name == 'workflow_dispatch' && inputs.migrate_social }}
       destination: staging
       manifest: ${{ needs.build.outputs.manifest }}
   production:
@@ -37,6 +44,9 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/deploy.yml
+    secrets:
+      SOCIAL_MIGRATION: ${{ secrets.SOCIAL_MIGRATION }}
     with:
+      migrate_social: ${{ github.event_name == 'workflow_dispatch' && inputs.migrate_social }}
       destination: production
       manifest: ${{ needs.build.outputs.manifest }}
