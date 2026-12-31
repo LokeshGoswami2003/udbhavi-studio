@@ -4,6 +4,8 @@
 
 ## Where the project stands
 
+31 December 2026 · See [custom domains and email sign-in](DOMAINS.md) for the Route 53 delegation, issued ACM certificate, delivery checks and rollback. The tables below document the private baseline before migration. A certificate or a successful deployment alone does not open registration.
+
 30 December 2026 · Two persistent, private environments. The [editor](../README.md#building-with-the-coach) supports import, manual editing, version recovery, PDF preview and export without a model call. Private staging supports [one-inbox email codes](AUTHENTICATION.md#private-staging-email-codes) and [Kimi through Bedrock](DELIVERY.md#private-staging-bedrock). Use fictional résumé text only. Image review, real applicant uploads and public registration remain outside this test.
 
 | Environment | Last verified release | Access and evidence |

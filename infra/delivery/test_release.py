@@ -54,7 +54,7 @@ class Harness(r.Delivery):
     def restore(self, key, version):
         self.restored.append((key, version))
 
-    def health(self, index):
+    def health(self, index, *, baseline=False):
         self.probes.append(index)
         if len(self.probes) == self.fail_at:
             raise RuntimeError("Unhealthy")
@@ -199,6 +199,54 @@ class Tests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "configuration"),
         ):
             r.Delivery().publish("fn", "version", digest)
+
+    def test_domain_probe_keeps_credentials_on_distribution(self):
+        distribution = "https://test.cloudfront.net"
+        origin = "https://stage.udbhavi.in"
+        requests = []
+
+        def respond(req, timeout):
+            requests.append(req)
+            content = {
+                "/health": b'{"status":"ok"}',
+                "/api/session": b'{"account":null}',
+                "/api/preview": b"{}",
+                "/": b"index",
+            }
+            result = io.BytesIO(content[req.selector])
+            result.status = 200
+            if req.selector == "/api/preview":
+                result.status = 403 if req.get_header("Origin") == origin else 401
+            return result
+
+        with patch("release.urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = respond
+            r.probe(distribution, "probe", r.sha(b"index"), origin, baseline=True)
+            self.assertEqual(
+                [q.get_header("Origin") for q in requests if q.data],
+                [origin, distribution],
+            )
+            with self.assertRaisesRegex(RuntimeError, "/api/preview"):
+                r.probe(distribution, "probe", None, origin)
+            for q in requests:
+                self.assertEqual(q.host, "test.cloudfront.net")
+                self.assertEqual(q.get_header("X-studio-stage"), "probe")
+
+    def test_wrong_domain_rejected_before_loading_secret(self):
+        outputs = {
+            "Origin": "https://test.cloudfront.net",
+            "WebsiteBucket": self.d.site,
+            "PublicOrigin": "https://udbhavi.in",
+            "SchemaDigest": "schema",
+        }
+        stack = {
+            "StackStatus": "UPDATE_COMPLETE",
+            "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in outputs.items()],
+        }
+        with patch("release.aws", return_value={"Stacks": [stack]}) as cli:
+            with self.assertRaisesRegex(RuntimeError, "Unexpected target"):
+                r.Delivery().configure("schema")
+            self.assertEqual(cli.call_count, 1)
 
     def test_publish_digest(self):
         with (

@@ -78,6 +78,12 @@ export function SignIn({ methods }: { methods: Methods }) {
     <main className="sign-in">
       <section aria-labelledby="sign-in-title">
         <Wordmark />
+        {location.hostname === 'stage.udbhavi.in' && (
+          <small>
+            This is the test site. Use sample details here. For your own résumé, go to{' '}
+            <a href="https://udbhavi.in/">udbhavi.in</a>.
+          </small>
+        )}
         <h1 id="sign-in-title">{sent ? 'Check your email' : 'Welcome to Studio'}</h1>
         <p>
           {sent ? (

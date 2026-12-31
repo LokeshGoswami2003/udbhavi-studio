@@ -40,6 +40,12 @@ function mailer(hosted: boolean): Delivery | undefined {
   if (!from && !region) return
   if (!region || !from || !z.email().safeParse(from).success)
     throw new Error('Configure SES_REGION and SES_FROM.')
+  const site =
+    process.env.PUBLIC_ORIGIN === 'https://stage.udbhavi.in'
+      ? 'Udbhavi Studio test site (stage.udbhavi.in)'
+      : process.env.PUBLIC_ORIGIN === 'https://udbhavi.in'
+        ? 'Udbhavi Studio (udbhavi.in)'
+        : 'Udbhavi Studio'
   return async (email, code) => {
     const { SESv2Client, SendEmailCommand } = await import('@aws-sdk/client-sesv2')
     const client = new SESv2Client({ region, maxAttempts: 1 })
@@ -50,10 +56,10 @@ function mailer(hosted: boolean): Delivery | undefined {
           Destination: { ToAddresses: [email] },
           Content: {
             Simple: {
-              Subject: { Data: 'Your Udbhavi Studio sign-in code' },
+              Subject: { Data: `Your ${site} sign-in code` },
               Body: {
                 Text: {
-                  Data: `Use ${code} to sign in to Udbhavi Studio. This code expires in five minutes. Never share it. If you didn't request it, ignore this email.`,
+                  Data: `Use ${code} to sign in to ${site}. This code expires in five minutes. Never share it. If you didn't request it, ignore this email.`,
                 },
               },
             },

@@ -511,3 +511,86 @@ test('private email sign-in uses SES only for the test inbox and works across AP
   assert.ok(limit.json().resetAt > Date.now())
   assert.equal(outbox.length, 2)
 })
+
+test('public email codes and sessions stay on the site that requested them', async (t) => {
+  const { SESv2Client } = await import('@aws-sdk/client-sesv2')
+  const env = { ...process.env }
+  t.after(() => {
+    process.env = env
+  })
+  const email = 'reader@example.org'
+  const outbox = new Map<string, string>()
+  t.mock.method(
+    SESv2Client.prototype,
+    'send',
+    async (command: import('@aws-sdk/client-sesv2').SendEmailCommand) => {
+      const input = command.input
+      const sender = input.FromEmailAddress!
+      const site = sender === 'login@udbhavi.in' ? 'udbhavi.in' : 'stage.udbhavi.in'
+      assert.deepEqual(input.Destination?.ToAddresses, [email])
+      assert.ok(input.Content?.Simple?.Subject?.Data?.includes('(' + site + ')'))
+      const body = input.Content?.Simple?.Body?.Text?.Data ?? ''
+      assert.ok(body.includes('(' + site + ')'))
+      outbox.set(sender, body.match(/\b\d{6}\b/)![0])
+      return { MessageId: 'fixture' }
+    },
+  )
+  async function setup(host: string, sender: string) {
+    const url = 'https://' + host
+    const db = await disposable(true)
+    const store = openPostgres(db.url)
+    delete process.env.STUDIO_OTP_RECIPIENT
+    for (const provider of ['GOOGLE', 'GITHUB', 'LINKEDIN']) {
+      delete process.env[provider + '_CLIENT_ID']
+      delete process.env[provider + '_CLIENT_SECRET']
+    }
+    Object.assign(process.env, {
+      PUBLIC_ORIGIN: url,
+      BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+      ENABLE_BEDROCK: 'false',
+      STUDIO_LOCAL_MAIL: 'false',
+      SES_REGION: 'ap-southeast-1',
+      SES_FROM: sender,
+    })
+    const worker = gateway(buildApp(store).app, 'api', url, key)
+    t.after(async () => {
+      await worker.close()
+      await store.close()
+      await db.drop()
+    })
+    const session = (cookie = '') =>
+      call(worker, {
+        httpMethod: 'GET',
+        path: '/api/session',
+        headers: { ...headers, Origin: url, Cookie: cookie },
+      })
+    const post = (action: string, body: object, from = url) =>
+      call(worker, {
+        httpMethod: 'POST',
+        path: '/api/auth/' + action,
+        headers: { ...headers, Origin: from },
+        body: JSON.stringify(body),
+      })
+    assert.deepEqual((await session()).json().auth, { email: true, localMail: false, providers: [] })
+    return { session, post, sender, url }
+  }
+  const prod = await setup('udbhavi.in', 'login@udbhavi.in')
+  const stage = await setup('stage.udbhavi.in', 'stage-login@udbhavi.in')
+  for (const [site, other] of [
+    [prod, stage],
+    [stage, prod],
+  ] as const) {
+    assert.equal((await site.post('code', { email }, other.url)).statusCode, 403)
+    assert.equal((await site.post('code', { email })).statusCode, 200)
+    const otp = outbox.get(site.sender)
+    assert.ok(otp)
+    assert.equal((await other.post('verify', { email, otp })).statusCode, 400)
+    const ok = await site.post('verify', { email, otp })
+    assert.equal(ok.statusCode, 200)
+    const cookie = ok.cookies?.find((c) => c.startsWith('__Host-studio.session='))
+    assert.ok(cookie && /Secure/.test(cookie) && /HttpOnly/.test(cookie) && !/Domain=/i.test(cookie))
+    const value = cookie.split(';')[0]
+    assert.equal((await site.session(value)).json().account.email, email)
+    assert.equal((await other.session(value)).json().account, null)
+  }
+})
