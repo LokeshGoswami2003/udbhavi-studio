@@ -1,4 +1,7 @@
 import os
+import subprocess
+import sys
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +18,15 @@ def change(key, *fields):
 
 
 class Migration(unittest.TestCase):
+    def test_requested_migration_requires_input(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).with_name("social_config.py"))],
+            env={**os.environ, "SOCIAL_MIGRATION": ""},
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Missing social migration input", result.stderr)
+
     def test_change_set(self):
         api = change("Api", "Environment", "Description")
         gate = change("Gate", "FunctionConfig", "FunctionCode")

@@ -1,7 +1,13 @@
 name: Deliver Studio
 on:
   workflow_call:
+    secrets:
+      SOCIAL_MIGRATION:
+        required: false
     inputs:
+      migrate_social:
+        type: boolean
+        default: false
       destination:
         type: string
         required: true
@@ -76,7 +82,7 @@ jobs:
         if: ${{ !inputs.identity_only }}
         run: python3 -I infra/delivery/release.py verify
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ !inputs.identity_only }}
+        if: ${{ !inputs.identity_only && inputs.migrate_social }}
         with:
           node-version: 24
           package-manager-cache: false
@@ -91,8 +97,8 @@ jobs:
           unset-current-credentials: true
       - name: Verify the temporary session
         run: python3 -I infra/delivery/release.py identity
-      - name: Apply optional SHA-bound social sign-in migration
-        if: ${{ !inputs.identity_only }}
+      - name: Apply requested social sign-in migration
+        if: ${{ !inputs.identity_only && inputs.migrate_social }}
         env:
           SOCIAL_MIGRATION: ${{ secrets.SOCIAL_MIGRATION }}
         run: python3 -I infra/delivery/social_config.py

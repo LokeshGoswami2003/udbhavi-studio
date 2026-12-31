@@ -116,11 +116,12 @@ def configure(bundle):
 
 if __name__ == "__main__":
     raw = os.environ.pop("SOCIAL_MIGRATION", "")
-    if raw:
-        try:
-            configure(json.loads(base64.b64decode(raw, validate=True)))
-            with open(os.environ["GITHUB_ENV"], "a") as env_file:
-                print("CHECK_SOCIAL=true", file=env_file)
-        except Exception as exc:
-            # Do not print raw CLI errors, credentials or CloudFormation responses.
-            sys.exit(str(exc) if type(exc) is RuntimeError else type(exc).__name__)
+    if not raw:
+        sys.exit("Missing social migration input for this environment")
+    try:
+        configure(json.loads(base64.b64decode(raw, validate=True)))
+        with open(os.environ["GITHUB_ENV"], "a") as env_file:
+            print("CHECK_SOCIAL=true", file=env_file)
+    except Exception as exc:
+        # Do not print raw CLI errors, credentials or CloudFormation responses.
+        sys.exit(str(exc) if type(exc) is RuntimeError else type(exc).__name__)
