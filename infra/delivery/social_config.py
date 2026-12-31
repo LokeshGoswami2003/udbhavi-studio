@@ -14,7 +14,7 @@ from release import aws, require
 
 
 def validate(changes):
-    fields = {"Gate": {"FunctionCode", "FunctionConfig"}, "Api": {"Description", "Environment"}}
+    fields = {"Gate": {"FunctionCode", "FunctionConfig"}}
     for entry in changes:
         change = entry["ResourceChange"]
         key = change["LogicalResourceId"]
@@ -42,6 +42,45 @@ def render(env, phase):
         return json.loads(path.read_text())
 
 
+def stage_api(name, template, version, values):
+    api = template["Resources"]["Api"]["Properties"]
+    fn = name + "-api"
+
+    def read():
+        return aws("lambda", "get-function-configuration", "--function-name", fn)
+
+    original = read()
+    current = original["Environment"]["Variables"]
+    expected = api["Environment"]["Variables"]
+    require(original["LastUpdateStatus"] == "Successful" and original["Version"] == "$LATEST"
+            and all(current.get(k) == v for k, v in expected.items() if isinstance(v, str))
+            and "STUDIO_OTP_RECIPIENT" not in current, "Unexpected API configuration")
+    clients = {key: values[key] for provider in ("GOOGLE", "GITHUB", "LINKEDIN")
+               for key in (provider + "_CLIENT_ID", provider + "_CLIENT_SECRET")}
+    variables = {**current, **clients}
+    description = api["Description"] + " social " + version
+    if original["Description"] == description and current == variables:
+        return
+    require(original["Description"] == api["Description"] and not clients.keys() & current.keys(),
+            "Unexpected existing social configuration")
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "environment.json"
+        path.write_text(json.dumps({"Variables": variables}))
+        aws("lambda", "update-function-configuration", "--function-name", fn,
+            "--revision-id", original["RevisionId"], "--environment", "file://" + str(path),
+            "--description", description)
+    for _ in range(30):
+        updated = read()
+        if updated["LastUpdateStatus"] != "InProgress":
+            break
+        time.sleep(2)
+    require(updated["LastUpdateStatus"] == "Successful"
+            and updated["Environment"]["Variables"] == variables
+            and updated["Description"] == description
+            and updated["Role"] == original["Role"]
+            and updated["CodeSha256"] == original["CodeSha256"], "API configuration mismatch")
+
+
 def configure(bundle):
     env = os.environ["TARGET"]
     require(env in ("staging", "production") and bundle["target"] == env
@@ -62,7 +101,7 @@ def configure(bundle):
         return cf("get-template", "--template-stage", "Original")["TemplateBody"]
 
     stack = cf("describe-stacks")["Stacks"][0]
-    require(stack["StackStatus"] == "UPDATE_COMPLETE" and not stack.get("RoleARN"),
+    require(stack["StackStatus"] in ("UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE") and not stack.get("RoleARN"),
             "Unexpected stack status or service role")
     current = template()
     require(current in (before, after), "Unexpected deployed template")
@@ -88,7 +127,7 @@ def configure(bundle):
     if current == after:
         require(any(p["ParameterKey"] == "SocialVersion" and p["ParameterValue"] == version
                     for p in stack["Parameters"]), "Unexpected existing version")
-        return
+        return stage_api(name, after, version, values)
     params = [{"ParameterKey": key, "UsePreviousValue": True} for key in before["Parameters"]]
     params.append({"ParameterKey": "SocialVersion", "ParameterValue": version})
     change = cf("create-change-set", "--change-set-name",
@@ -103,7 +142,7 @@ def configure(bundle):
     require(plan["Status"] == "CREATE_COMPLETE" and not plan.get("NextToken"), "Review change set")
     validate(plan["Changes"])
     require(template() == before, "Concurrent stack change")
-    print("Verified API configuration and CloudFront gate changes", flush=True)
+    print("Verified CloudFront gate changes", flush=True)
     cf("execute-change-set", "--change-set-name", change)
     for _ in range(90):
         status = cf("describe-stacks")["Stacks"][0]["StackStatus"]
@@ -111,6 +150,7 @@ def configure(bundle):
             break
         time.sleep(6)
     require(status == "UPDATE_COMPLETE" and template() == after, "Review stack update")
+    stage_api(name, after, version, values)
     print("Social configuration ready for normal release promotion")
 
 
