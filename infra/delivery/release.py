@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 from pathlib import Path
 
 FUNCTIONS = ("preview", "api", "cleanup")
@@ -106,6 +107,45 @@ def aws(service, operation, *args):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+def check_social(target):
+    origin = "https://stage.udbhavi.in" if target == "staging" else "https://udbhavi.in"
+    opener = urllib.request.build_opener(NoRedirect())
+
+    def call(path, status, data=None, source=origin):
+        request = urllib.request.Request(
+            origin + path, data=data,
+            headers={"Origin": source, "Content-Type": "application/json"},
+        )
+        try:
+            response = opener.open(request, timeout=30)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            require(response.status == status, "Social check failed on " + path.split("?")[0])
+            return response.headers, response.read()
+
+    hosts = {"google": "accounts.google.com", "github": "github.com", "linkedin": "www.linkedin.com"}
+    auth = json.loads(call("/api/session", 200)[1])["auth"]
+    require(auth == {"email": True, "localMail": False, "providers": list(hosts)},
+            "Unexpected sign-in options")
+    call("/api/auth/social", 403, b"{}", "https://other.udbhavi.in")
+    for provider, host in hosts.items():
+        time.sleep(1)
+        headers, body = call("/api/auth/social", 200, canonical({"provider": provider}))
+        url = urllib.parse.urlsplit(json.loads(body)["url"])
+        query = urllib.parse.parse_qs(url.query)
+        path = "/api/auth/callback/" + provider
+        require(url.scheme == "https" and url.netloc == host and query.get("state")
+                and query.get("client_id") and query.get("redirect_uri") == [origin + path]
+                and headers.get("Set-Cookie"), "Unexpected authorization redirect for " + provider)
+        headers, _ = call(path + "?error=access_denied", 302)
+        require(headers.get("Location", "").startswith(origin + "/?signin=retry")
+                and not any("__Host-studio.session=" in cookie
+                            for cookie in headers.get_all("Set-Cookie", [])),
+                "Unsafe callback for " + provider)
+        print("Verified redirect and invalid callback for", provider, flush=True)
 
 
 def probe(origin, token, index, public_origin=None, *, baseline=False):
@@ -453,6 +493,8 @@ class Delivery:
                 if new[fn] != alias["FunctionVersion"]:
                     self.switch(fn, alias["RevisionId"], new[fn])
             self.health(self.previous_digest)
+            if os.environ.get("CHECK_SOCIAL") == "true":
+                check_social(os.environ["TARGET"])
             with tempfile.TemporaryDirectory() as directory:
                 for key in sorted(files, key=lambda k: k == "index.html"):
                     path = Path(directory) / Path(key).name

@@ -58,7 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: infra/delivery
+          sparse-checkout: |
+            infra
+            server/bedrock.ts
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ !inputs.identity_only }}
         with:
@@ -72,6 +75,11 @@ jobs:
       - name: Verify both packages before assuming the release role
         if: ${{ !inputs.identity_only }}
         run: python3 -I infra/delivery/release.py verify
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !inputs.identity_only }}
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/udbhavi-${{ inputs.destination }}-github
@@ -83,6 +91,11 @@ jobs:
           unset-current-credentials: true
       - name: Verify the temporary session
         run: python3 -I infra/delivery/release.py identity
+      - name: Apply optional SHA-bound social sign-in migration
+        if: ${{ !inputs.identity_only }}
+        env:
+          SOCIAL_MIGRATION: ${{ secrets.SOCIAL_MIGRATION }}
+        run: python3 -I infra/delivery/social_config.py
       - name: Publish versions, switch traffic and verify with rollback
         if: ${{ !inputs.identity_only }}
         run: python3 -I infra/delivery/release.py promote

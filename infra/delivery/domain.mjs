@@ -2,7 +2,7 @@
 // generators available for recovery. A DNS record alone never enables signup.
 import { writeFileSync } from 'node:fs'
 import { target } from './target.mjs'
-import { socialTarget } from './social.mjs'
+import { providers, socialTarget } from './social.mjs'
 
 const sub = (value) => ({ 'Fn::Sub': value })
 const ref = (Ref) => ({ Ref })
@@ -58,7 +58,12 @@ function headers(staging, worker) {
   }
 }
 
-function gate(environment, open) {
+function gate(environment, open, social) {
+  const extraRoutes = social
+    ? ` &&
+        !(r.method === 'POST' && (r.uri === '/api/auth/social' || r.uri === '/api/account/link')) &&
+        !(r.method === 'GET' && ${JSON.stringify(providers.map((name) => '/api/auth/callback/' + name))}.indexOf(r.uri) >= 0)`
+    : ''
   const host = hosts[environment]
   return sub(`var crypto = require('crypto');
 function valid(field, digest) {
@@ -95,7 +100,7 @@ function handler(event) {
   if (r.uri.indexOf('/api/') === 0) {
     if (!/^\\/api\\/[a-zA-Z0-9_/-]+$/.test(r.uri)) return denied;
     if (/^\\/api\\/(auth|account\\/link)(\\/|$)/i.test(r.uri) &&
-        !(r.method === 'POST' && (r.uri === '/api/auth/code' || r.uri === '/api/auth/verify'))) return denied;
+        !(r.method === 'POST' && (r.uri === '/api/auth/code' || r.uri === '/api/auth/verify'))${extraRoutes}) return denied;
     if (r.method !== 'GET') {
       var origin = r.headers.origin;
       if (!origin || origin.multiValue || origin.value !== 'https://${host}') return denied;
@@ -106,11 +111,11 @@ function handler(event) {
 }
 
 // tls adds the aliases while the old private app is still running. verify
-// requires a distinct, expiring operator cookie on the custom host. Only
-// open removes that check, after SES approval and a real sign-in rehearsal.
+// requires a distinct, expiring operator cookie on the custom host. The
+// open phase removes that check, after SES approval and a real sign-in rehearsal.
 export function domainTarget(environment, phase) {
-  if (!Object.hasOwn(hosts, environment) || !['tls', 'verify', 'open'].includes(phase))
-    throw new Error('Specify staging or production and tls, verify or open')
+  if (!Object.hasOwn(hosts, environment) || !['tls', 'verify', 'open', 'social'].includes(phase))
+    throw new Error('Specify staging or production and tls, verify, open or social')
   const staging = environment === 'staging'
   const host = hosts[environment]
   const template =
@@ -158,9 +163,11 @@ export function domainTarget(environment, phase) {
     p.ValidationDigest = { Type: 'String', AllowedPattern: '[a-f0-9]{64}' }
     p.ValidationExpires = { Type: 'String', AllowedPattern: '[1-9][0-9]{12}' }
   }
-  template.Description = 'Studio email sign-in on ' + host + ' (' + phase + ')'
+  const social = phase === 'social'
+  template.Description =
+    'Studio ' + (social ? 'social and ' : '') + 'email sign-in on ' + host + ' (' + phase + ')'
   r.Gate.Properties.FunctionConfig.Comment = template.Description
-  r.Gate.Properties.FunctionCode = gate(environment, phase === 'open')
+  r.Gate.Properties.FunctionCode = gate(environment, phase === 'open' || social, social)
   const origin = 'https://' + host
   outputs.PublicOrigin = { Value: origin }
   const sender = staging ? 'stage-login@udbhavi.in' : 'login@udbhavi.in'
@@ -171,6 +178,23 @@ export function domainTarget(environment, phase) {
     fn.Description = id + ' ' + host + (id === 'Api' ? ' ' + sender + ' ' + daily : '')
   }
   Object.assign(r.Api.Properties.Environment.Variables, { SES_FROM: sender, AUTH_DAILY_EMAILS: daily })
+  if (social) {
+    p.SocialVersion = { Type: 'String', AllowedPattern: '[a-zA-Z0-9-]{32,64}' }
+    const api = r.Api.Properties
+    api.Description = sub(api.Description + ' social ${SocialVersion}')
+    for (const provider of providers) {
+      for (const field of ['CLIENT_ID', 'CLIENT_SECRET']) {
+        const key = provider.toUpperCase() + '_' + field
+        api.Environment.Variables[key] = sub(
+          '{{resolve:secretsmanager:udbhavi-' +
+            environment +
+            '/social:SecretString:' +
+            key +
+            '::${SocialVersion}}}',
+        )
+      }
+    }
+  }
   r.SignInMail = {
     Type: 'AWS::IAM::Policy',
     Properties: {
